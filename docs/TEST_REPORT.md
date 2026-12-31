@@ -117,6 +117,28 @@ this repository by CI on every push.
   the 65-assertion web test suite are unaffected; EN/SO string parity
   checked (296 keys each).
 
+## Phase 6 additions (2026-12-31 inventory, fixed signing, logo/icon)
+
+- **Inventory (DB v4, `MIGRATION_3_4`):** `inventory_item` +
+  `inventory_movement` tables; consumables vs durables, opening stock,
+  add/use/stocktake movements with quantity updates in one transaction, and
+  low-stock thresholds. Movements never create ledger transactions, so
+  purchases recorded in Expenses/Investments are not double-counted.
+  Covered by `RepositoryRoomTest.inventoryItemLifecycle` (stock in/out,
+  unit-cost update, stocktake adjust, delete cascade).
+- **Fixed APK signing:** every CI build previously used a fresh random
+  debug key, so Android refused updates over the installed app
+  ("App not installed"). Builds now sign with the committed
+  `farmledger-debug.keystore` (debug key, passwords `android`), so future
+  APKs install as updates. Note: switching to this fixed key means the
+  first fixed-key build must be installed after a one-time uninstall
+  (backup/restore preserves all farm data).
+- **Logo/icon:** the transparent AHT FARM logo (no white box behind it, so
+  it sits cleanly in dark mode too) is the in-app logo on the lock screen,
+  Home header and PDF reports; the generated farm-illustration artwork is
+  the adaptive launcher icon at all densities.
+- EN/SO string parity re-checked (325 keys each). Existing tests unchanged.
+
 ## Known limitations (documented, not hidden)
 
 - The APK is a **debug-signed** build (personal use). For Google Play or a
@@ -130,3 +152,4 @@ this repository by CI on every push.
   via the browser print dialog (Save as PDF).
 - Phase-5 features (themes, biometric unlock, styled PDF/Excel exports,
   farm logo) are Android-only; the web PWA keeps the phase-3 behaviour.
+- Inventory (phase 6) is Android-only for the same reason.

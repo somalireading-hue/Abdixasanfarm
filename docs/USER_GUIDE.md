@@ -144,6 +144,24 @@ Forms open in a **bottom sheet** (one at a time) across the app. Home shows
 only the balance hero, four key figures, quick actions and recent activity;
 the full figures, chart and breakdowns live in **Reports**.
 
+## 6c. Inventory — fertilizer, fuel & tools
+
+**More → Inventory** (also a button on the Farm & Crops screen) tracks stock
+quantities — it never moves money, so nothing is double-counted: when you
+buy fertilizer or diesel, first record the payment as usual (Expense or
+Investment), then add the stock here.
+
+- **Add item**: name (e.g. Fertilizer, Petrol, Diesel, Shovel, Axe, Bucket),
+  type — **Consumable** (used up: fertilizer, fuel, feed) or **Durable**
+  (long-lasting: shovels, axes, buckets) — unit (kg, L, piece…), opening
+  quantity, unit cost, an optional **low-stock warning** level, location.
+- **Tap an item** to see its quantity, stock value and full movement
+  history, and to **Add stock**, **Use / take out**, or **Stocktake adjust**
+  (set the new counted quantity; the change is recorded). Using more than
+  you have is blocked.
+- The top cards show total items, **low-stock alerts** and the estimated
+  stock value. **Export PDF/Excel** produces the current filtered list.
+
 ## 7. Reading the Dashboard
 
 Choose a period at the top: **Today, This week, This month, This year,

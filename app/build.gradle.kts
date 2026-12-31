@@ -17,6 +17,20 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        // Fixed debug signing key, committed on purpose: farmledger-debug.keystore
+        // signs EVERY build with the same key, so a new APK installs as an update
+        // over the previous version. Do NOT delete or regenerate this keystore —
+        // replacing it will make Android refuse future updates again.
+        getByName("debug") {
+            storeFile = file("$rootDir/farmledger-debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+            storeType = "PKCS12"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
@@ -27,6 +41,7 @@ android {
         }
         debug {
             // Debug APK is the easily installable build delivered with this project.
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
     compileOptions {

@@ -41,6 +41,8 @@ data class AllData(
     val workers: List<WorkerEntity> = emptyList(),
     val salaryPayments: List<SalaryPaymentEntity> = emptyList(),
     val salaryRates: List<WorkerSalaryRateEntity> = emptyList(),
+    val inventoryItems: List<InventoryItemEntity> = emptyList(),
+    val inventoryMovements: List<InventoryMovementEntity> = emptyList(),
     val settings: Map<String, String> = emptyMap()
 )
 
@@ -86,6 +88,8 @@ class FarmRepository(
     private val workerDao = db.workerDao()
     private val salaryPaymentDao = db.salaryPaymentDao()
     private val salaryRateDao = db.workerSalaryRateDao()
+    private val inventoryItemDao = db.inventoryItemDao()
+    private val inventoryMovementDao = db.inventoryMovementDao()
 
     private suspend fun <T> inTx(block: suspend () -> T): T = db.withTransaction { block() }
 
@@ -129,6 +133,8 @@ class FarmRepository(
             workers = workerDao.all(),
             salaryPayments = salaryPaymentDao.all(),
             salaryRates = salaryRateDao.all(),
+            inventoryItems = inventoryItemDao.all(),
+            inventoryMovements = inventoryMovementDao.all(),
             settings = settingDao.all().associate { it.key to it.value }
         )
     }
@@ -1244,6 +1250,73 @@ class FarmRepository(
      * Runs only when no workers/investments/expenses exist yet, and only once
      * (setting flag) — manual records are never duplicated. Returns true if seeded.
      */
+    // ------------------------------------------------------------- inventory
+    /**
+     * Adds a stock item. If [openingQuantity] > 0 an opening IN movement is
+     * recorded on [epochDay] so the history explains the starting balance.
+     */
+    suspend fun addInventoryItem(item: InventoryItemEntity, openingQuantity: Double, epochDay: Long): Long = inTx {
+        val id = inventoryItemDao.insert(item.copy(quantity = openingQuantity))
+        if (openingQuantity != 0.0) {
+            inventoryMovementDao.insert(
+                InventoryMovementEntity(
+                    itemId = id, type = "IN", quantity = openingQuantity,
+                    unitCostMinor = item.unitCostMinor, epochDay = epochDay
+                )
+            )
+        }
+        log("inventory_item", id, "CREATE")
+        id
+    }
+
+    /**
+     * Updates an item's details. When [newQuantity] is given and differs from
+     * the stored quantity, an ADJUST movement records the stocktake change.
+     */
+    suspend fun updateInventoryItem(item: InventoryItemEntity, newQuantity: Double?, epochDay: Long) = inTx {
+        val existing = inventoryItemDao.byId(item.id) ?: return@inTx
+        val qty = newQuantity ?: existing.quantity
+        inventoryItemDao.update(item.copy(quantity = qty))
+        if (newQuantity != null && newQuantity != existing.quantity) {
+            inventoryMovementDao.insert(
+                InventoryMovementEntity(
+                    itemId = item.id, type = "ADJUST", quantity = newQuantity - existing.quantity,
+                    epochDay = epochDay
+                )
+            )
+        }
+        log("inventory_item", item.id, "UPDATE")
+    }
+
+    suspend fun deleteInventoryItem(id: Long) = inTx {
+        inventoryMovementDao.deleteByItem(id)
+        inventoryItemDao.delete(id)
+        log("inventory_item", id, "DELETE")
+    }
+
+    /**
+     * Records a stock movement and applies it to the item's quantity:
+     * IN adds, OUT subtracts, ADJUST adds the signed delta. An IN movement
+     * with a unit cost also updates the item's last-known unit cost.
+     * Informational only — purchases are recorded in Expenses/Investments,
+     * so no money transaction is created here (no double-counting).
+     */
+    suspend fun addInventoryMovement(movement: InventoryMovementEntity) = inTx {
+        val item = inventoryItemDao.byId(movement.itemId) ?: return@inTx
+        inventoryMovementDao.insert(movement)
+        val delta = when (movement.type) {
+            "OUT" -> -movement.quantity
+            else -> movement.quantity
+        }
+        inventoryItemDao.update(
+            item.copy(
+                quantity = item.quantity + delta,
+                unitCostMinor = if (movement.type == "IN" && movement.unitCostMinor > 0L) movement.unitCostMinor else item.unitCostMinor
+            )
+        )
+        log("inventory_movement", movement.id, "CREATE")
+    }
+
     suspend fun seedInitialFarmDataIfNeeded(): Boolean {
         if (getSetting("initial_data_seeded_v1") == "1") return false
         val existing = loadAll()

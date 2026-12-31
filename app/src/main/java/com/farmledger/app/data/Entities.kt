@@ -461,3 +461,42 @@ data class WorkerSalaryRateEntity(
     val amountMinor: Long,
     val effectiveEpochDay: Long
 )
+
+/**
+ * One stock item tracked in Inventory.
+ * [kind] is CONSUMABLE for things used up (fertilizer, petrol, diesel, feed)
+ * or DURABLE for long-lasting tools (shovels, axes, buckets).
+ * [quantity] is the amount currently in stock, in [unit]s.
+ * [lowStockThreshold] > 0 enables the low-stock warning at/below that amount.
+ */
+@Entity(tableName = "inventory_item")
+data class InventoryItemEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val name: String,
+    val kind: String = "CONSUMABLE",
+    val unit: String = "piece",
+    val quantity: Double = 0.0,
+    val unitCostMinor: Long = 0L,
+    val lowStockThreshold: Double = 0.0,
+    val location: String = "",
+    val notes: String = "",
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+/**
+ * One stock movement: IN = added to stock, OUT = used/taken out,
+ * ADJUST = stocktake correction ([quantity] is the signed change).
+ * Movements are informational only — buying stock is still recorded in
+ * Expenses/Investments, so nothing is double-counted in the money ledger.
+ */
+@Entity(tableName = "inventory_movement")
+data class InventoryMovementEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val itemId: Long,
+    val type: String,
+    val quantity: Double = 0.0,
+    val unitCostMinor: Long = 0L,
+    val epochDay: Long,
+    val notes: String = "",
+    val createdAt: Long = System.currentTimeMillis()
+)

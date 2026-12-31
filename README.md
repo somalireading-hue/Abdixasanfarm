@@ -48,6 +48,12 @@ Buying a breeding goat for $100 = livestock asset purchase. Feeding that goat = 
 - **Fingerprint unlock:** optional biometric unlock (AndroidX Biometric) as
   an alternative to the existing PIN lock; a PIN is required first.
 
+- **Inventory:** track stock quantities for consumables (fertilizer,
+  petrol, diesel, feed) and durable tools (shovels, axes, buckets) —
+  opening stock, add/use/stocktake movements, low-stock warnings and stock
+  value, plus PDF/Excel export. Quantities only: purchases stay in
+  Expenses/Investments, so money is never double-counted. Reachable from
+  More → Inventory and the Farm & Crops screen.
 - **Workers & monthly salaries:** add workers (name, role, phone, monthly salary, start date, Active/Left), record each monthly salary payment once per worker per month (YYYY-MM) as a *Workers' salaries* operating expense, with paid-this-month status and full payment history. Bottom-navigation UI (Home · Money · Herd · Farm · More) in green `#1F6B3A` on `#F2F5F1`, Inter font, English/Somali.
 
 **Dashboard** — capital invested, additional investments, income, operating
@@ -105,6 +111,10 @@ backup & restore, change-history audit log, erase-all.
   persistence, service-worker offline cache, installable PWA.
 
 ## Build the APK
+
+Debug builds are signed with the committed `farmledger-debug.keystore`
+(same key on EVERY build, so each new APK installs as an update over the
+previous one — do not delete or regenerate that file).
 
 The APK in `dist/FarmLedger.apk` is built by GitHub Actions
 ([`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml)):

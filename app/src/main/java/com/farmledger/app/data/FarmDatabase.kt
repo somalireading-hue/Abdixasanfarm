@@ -34,9 +34,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         AuditLogEntity::class,
         WorkerEntity::class,
         SalaryPaymentEntity::class,
-        WorkerSalaryRateEntity::class
+        WorkerSalaryRateEntity::class,
+        InventoryItemEntity::class,
+        InventoryMovementEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class FarmDatabase : RoomDatabase() {
@@ -66,6 +68,8 @@ abstract class FarmDatabase : RoomDatabase() {
     abstract fun workerDao(): WorkerDao
     abstract fun salaryPaymentDao(): SalaryPaymentDao
     abstract fun workerSalaryRateDao(): WorkerSalaryRateDao
+    abstract fun inventoryItemDao(): InventoryItemDao
+    abstract fun inventoryMovementDao(): InventoryMovementDao
 
     companion object {
         /**
@@ -110,6 +114,28 @@ abstract class FarmDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v3 -> v4 (inventory): adds the inventory_item and inventory_movement
+         * tables for tracking consumables (fertilizer, fuel) and durable tools
+         * (shovels, axes, buckets). Existing data is untouched.
+         */
+        val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `inventory_item` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`name` TEXT NOT NULL, `kind` TEXT NOT NULL, `unit` TEXT NOT NULL, `quantity` REAL NOT NULL, " +
+                        "`unitCostMinor` INTEGER NOT NULL, `lowStockThreshold` REAL NOT NULL, `location` TEXT NOT NULL, " +
+                        "`notes` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `inventory_movement` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`itemId` INTEGER NOT NULL, `type` TEXT NOT NULL, `quantity` REAL NOT NULL, " +
+                        "`unitCostMinor` INTEGER NOT NULL, `epochDay` INTEGER NOT NULL, `notes` TEXT NOT NULL, " +
+                        "`createdAt` INTEGER NOT NULL)"
+                )
+            }
+        }
+
         @Volatile
         private var instance: FarmDatabase? = null
 
@@ -124,7 +150,7 @@ abstract class FarmDatabase : RoomDatabase() {
                     FarmDatabase::class.java,
                     "farmledger.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     // NOTE: no destructive migration fallback — schema changes ship
                     // with explicit migrations so farm history is never wiped.
                     .addCallback(object : Callback() {

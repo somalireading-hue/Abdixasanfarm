@@ -6,6 +6,8 @@ import androidx.test.core.app.ApplicationProvider
 import com.farmledger.app.data.FarmDatabase
 import com.farmledger.app.data.FarmRepository
 import com.farmledger.app.data.FeedRecordEntity
+import com.farmledger.app.data.InventoryItemEntity
+import com.farmledger.app.data.InventoryMovementEntity
 import com.farmledger.app.data.HealthRecordEntity
 import com.farmledger.app.domain.Dates
 import com.farmledger.app.domain.FinanceCalculator
@@ -228,4 +230,54 @@ class RepositoryRoomTest {
         }
         assertEquals(50_000L, totalOwed)
     }
+
+    @Test
+    fun inventoryItemLifecycle() = runBlocking {
+        // Consumable: 50 kg fertilizer bought at $2.00/kg opening stock.
+        val fertId = repo.addInventoryItem(
+            InventoryItemEntity(name = "Fertilizer", kind = "CONSUMABLE", unit = "kg", unitCostMinor = 200L, lowStockThreshold = 10.0),
+            openingQuantity = 50.0, epochDay = today
+        )
+        var data = repo.loadAll()
+        var fert = data.inventoryItems.single { it.id == fertId }
+        assertEquals(50.0, fert.quantity, 0.001)
+        assertEquals(1, data.inventoryMovements.count { it.itemId == fertId && it.type == "IN" })
+
+        // Use 12.5 kg -> 37.5 left, no money transaction created.
+        val txBefore = data.transactions.size
+        repo.addInventoryMovement(
+            InventoryMovementEntity(itemId = fertId, type = "OUT", quantity = 12.5, epochDay = today)
+        )
+        // Add 10 kg more at $2.50/kg -> 47.5 left, last unit cost updates.
+        repo.addInventoryMovement(
+            InventoryMovementEntity(itemId = fertId, type = "IN", quantity = 10.0, unitCostMinor = 250L, epochDay = today)
+        )
+        data = repo.loadAll()
+        fert = data.inventoryItems.single { it.id == fertId }
+        assertEquals(47.5, fert.quantity, 0.001)
+        assertEquals(250L, fert.unitCostMinor)
+        assertEquals(txBefore, data.transactions.size)
+
+        // Stocktake: recount says 40 kg -> ADJUST -7.5 recorded, quantity 40.
+        repo.updateInventoryItem(fert.copy(name = "Fertilizer NPK"), newQuantity = 40.0, epochDay = today)
+        data = repo.loadAll()
+        fert = data.inventoryItems.single { it.id == fertId }
+        assertEquals("Fertilizer NPK", fert.name)
+        assertEquals(40.0, fert.quantity, 0.001)
+        val adjust = data.inventoryMovements.single { it.itemId == fertId && it.type == "ADJUST" }
+        assertEquals(-7.5, adjust.quantity, 0.001)
+
+        // Durable tool: 3 shovels.
+        val shovelId = repo.addInventoryItem(
+            InventoryItemEntity(name = "Shovel", kind = "DURABLE", unit = "piece", unitCostMinor = 1500L),
+            openingQuantity = 3.0, epochDay = today
+        )
+        // Deleting an item removes its movements too.
+        repo.deleteInventoryItem(shovelId)
+        data = repo.loadAll()
+        assertTrue(data.inventoryItems.none { it.id == shovelId })
+        assertTrue(data.inventoryMovements.none { it.itemId == shovelId })
+        assertEquals(1, data.inventoryItems.size)
+    }
 }
+

@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Card
@@ -83,6 +84,7 @@ import com.farmledger.app.ui.DashboardScreen
 import com.farmledger.app.ui.ExpensesScreen
 import com.farmledger.app.ui.IncomeScreen
 import com.farmledger.app.ui.InvestmentsScreen
+import com.farmledger.app.ui.InventoryScreen
 import com.farmledger.app.ui.LivestockScreen
 import com.farmledger.app.ui.PillButton
 import com.farmledger.app.ui.PinStore
@@ -467,7 +469,8 @@ private fun FarmLedgerBody(
                 )
                 "farm" -> CropsScreen(
                     repo, strings, refreshKey, onChanged = { bump() },
-                    onOpenWorkers = { openWorkers() }
+                    onOpenWorkers = { openWorkers() },
+                    onOpenInventory = { tab = "more"; moreSub = "inventory" }
                 )
                 else -> {
                     // More hub: Reports / Settings (and a Workers shortcut)
@@ -481,6 +484,9 @@ private fun FarmLedgerBody(
                             Spacer(Modifier.height(12.dp))
                             MoreCard(Icons.Filled.Person, strings("workers"), strings("monthly_salary") + " · " + strings("paid_this_month")) { openWorkers() }
                             Spacer(Modifier.height(12.dp))
+                            Spacer(Modifier.height(12.dp))
+                            MoreCard(Icons.Filled.ShoppingCart, strings("inventory"), strings("inventory_subtitle")) { moreSub = "inventory" }
+                            Spacer(Modifier.height(12.dp))
                             MoreCard(Icons.Filled.Settings, strings("settings"), strings("settings_subtitle")) { moreSub = "settings" }
                         }
                     } else {
@@ -491,6 +497,8 @@ private fun FarmLedgerBody(
                             Box(modifier = Modifier.weight(1f)) {
                                 if (moreSub == "reports") {
                                     ReportsScreen(repo, strings, refreshKey)
+                                } else if (moreSub == "inventory") {
+                                    InventoryScreen(repo, strings, refreshKey, onChanged = { bump() })
                                 } else {
                                     SettingsScreen(
                                         repo, strings, lang,

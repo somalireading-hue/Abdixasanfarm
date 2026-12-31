@@ -50,7 +50,8 @@ fun CropsScreen(
     strings: UiStrings,
     refreshKey: Int,
     onChanged: () -> Unit,
-    onOpenWorkers: () -> Unit = {}
+    onOpenWorkers: () -> Unit = {},
+    onOpenInventory: () -> Unit = {}
 ) {
     val data = rememberAllData(repo, refreshKey)
     val scope = rememberCoroutineScope()
@@ -91,6 +92,9 @@ fun CropsScreen(
             }
             OutlinedButton(onClick = { onOpenWorkers() }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
                 Text(strings("workers") + " — " + strings("monthly_salary"))
+            }
+            OutlinedButton(onClick = { onOpenInventory() }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
+                Text(strings("inventory") + " — " + strings("inv_qty_on_hand"))
             }
             Spacer(Modifier.height(4.dp))
             Text(

@@ -1,10 +1,11 @@
 # FarmLedger Database Schema (Room / SQLite)
 
-**Current version: 3.** v1 → v2 adds the `worker` and `salary_payment` tables
+**Current version: 4.** v1 → v2 adds the `worker` and `salary_payment` tables
 (`MIGRATION_1_2`); v2 → v3 adds `worker.leftEpochDay` (0 = still working) and
 the `worker_salary_rate` history table, backfilling one initial rate per
-worker (`MIGRATION_2_3`). All migrations are explicit — no destructive
-fallback, existing farm data is never touched.
+worker (`MIGRATION_2_3`); v3 → v4 adds the `inventory_item` and
+`inventory_movement` tables (`MIGRATION_3_4`). All migrations are explicit —
+no destructive fallback, existing farm data is never touched.
 
 Database file: `farmledger.db` (Android app, on-device, offline).
 Version 1. **No destructive-migration fallback is configured** — schema
@@ -41,6 +42,9 @@ numbers — summaries are always recomputed from records
 | `loan` / `loan_payment` | Loans (principal, dates, interest) + repayments; each creates its ledger tx. Outstanding derived |
 | `payment_record` | Later customer payments against an income record (+ its own cash tx) |
 | `attachment` | Generic receipt/photo attachments by entity |
+| `worker` / `salary_payment` / `worker_salary_rate` | Workers, salary payments per month (each one operating-expense tx), and salary-rate history for owed-per-month calculations |
+| `inventory_item` | Stock items: name, kind (`CONSUMABLE`/`DURABLE`), unit, quantity on hand, last unit cost, low-stock threshold, location, notes |
+| `inventory_movement` | Stock IN/OUT/ADJUST history with quantities, unit costs, dates. Informational only — purchases stay in Expenses/Investments, so the money ledger is never double-counted |
 | `audit_log` | CREATE/UPDATE/DELETE history with before/after snapshots |
 
 ## Integrity rules (enforced in `data/Repository.kt`, atomically)

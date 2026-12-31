@@ -522,3 +522,39 @@ interface WorkerSalaryRateDao {
     @Query("DELETE FROM worker_salary_rate WHERE workerId = :workerId")
     suspend fun deleteByWorker(workerId: Long)
 }
+
+@Dao
+interface InventoryItemDao {
+    @Query("SELECT * FROM inventory_item ORDER BY name COLLATE NOCASE, id")
+    fun observeAll(): Flow<List<InventoryItemEntity>>
+
+    @Query("SELECT * FROM inventory_item ORDER BY name COLLATE NOCASE, id")
+    suspend fun all(): List<InventoryItemEntity>
+
+    @Query("SELECT * FROM inventory_item WHERE id = :id")
+    suspend fun byId(id: Long): InventoryItemEntity?
+
+    @Insert
+    suspend fun insert(item: InventoryItemEntity): Long
+
+    @Update
+    suspend fun update(item: InventoryItemEntity)
+
+    @Query("DELETE FROM inventory_item WHERE id = :id")
+    suspend fun delete(id: Long)
+}
+
+@Dao
+interface InventoryMovementDao {
+    @Query("SELECT * FROM inventory_movement ORDER BY epochDay DESC, id DESC")
+    suspend fun all(): List<InventoryMovementEntity>
+
+    @Query("SELECT * FROM inventory_movement WHERE itemId = :itemId ORDER BY epochDay DESC, id DESC")
+    suspend fun byItem(itemId: Long): List<InventoryMovementEntity>
+
+    @Insert
+    suspend fun insert(movement: InventoryMovementEntity): Long
+
+    @Query("DELETE FROM inventory_movement WHERE itemId = :itemId")
+    suspend fun deleteByItem(itemId: Long)
+}
