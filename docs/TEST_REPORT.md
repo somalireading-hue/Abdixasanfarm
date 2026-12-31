@@ -94,6 +94,29 @@ this repository by CI on every push.
   verifies one-time behaviour, cash -$2,711, loan outstanding $1,324, and
   $500 salary owed on 2026-12-31 with cash unaffected.
 
+## Phase 5 additions (2026-12-31 themes, exports, biometrics, logo)
+
+- **Themes:** Light (vibrant green/teal/amber) and Dark (deep green) schemes
+  with a persisted System/Light/Dark setting; navigation, cards and the PIN
+  gate now use theme colours instead of fixed whites/greens.
+- **PDF/Excel export per section:** `ExportButtonsRow` added to Investments,
+  Assets, Expenses, Income, Workers, Livestock, Crops and Reports figures,
+  respecting on-screen filters, with optional totals. The PDF writer draws
+  the AHT FARM invoice layout (logo header, green title box, styled table
+  with repeated headers, total block, payment-information box, footer band)
+  across multiple pages; the `.xlsx` writer now uses a green bold header,
+  fitted column widths and a bold total row.
+- **Biometric unlock:** `BiometricUnlock` (BIOMETRIC_STRONG) alongside the
+  existing PIN; enabling it requires a PIN, and removing the PIN disables
+  biometrics. Verified by CI compile — device biometric behaviour needs a
+  real phone, as before.
+- **Logo/icon:** the AHT FARM logo is the adaptive launcher icon (square and
+  round), shown on the PIN lock screen and Home header.
+- No database changes (theme is a settings key; biometric flag lives in the
+  private PIN store, never exported). Existing unit/Robolectric tests and
+  the 65-assertion web test suite are unaffected; EN/SO string parity
+  checked (296 keys each).
+
 ## Known limitations (documented, not hidden)
 
 - The APK is a **debug-signed** build (personal use). For Google Play or a
@@ -105,3 +128,5 @@ this repository by CI on every push.
   restarts the app — export a fresh backup first if you need current records too.
 - PDF reports are generated natively on-device; on the web version PDF is
   via the browser print dialog (Save as PDF).
+- Phase-5 features (themes, biometric unlock, styled PDF/Excel exports,
+  farm logo) are Android-only; the web PWA keeps the phase-3 behaviour.

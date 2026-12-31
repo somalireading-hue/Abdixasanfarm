@@ -271,6 +271,28 @@ fun ReportsScreen(
     LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         item {
             Spacer(Modifier.height(8.dp))
+            ExportButtonsRow(
+                strings, strings("reports"), profile.name, "FarmLedger_Reports",
+                headers = listOf(strings("description"), strings("total")),
+                rows = listOf(
+                    listOf(strings("operating_income"), Money.minorToPlain(summary.operatingIncomeMinor)),
+                    listOf(strings("operating_expenses"), Money.minorToPlain(summary.operatingExpensesMinor)),
+                    listOf(strings("operating_profit"), Money.minorToPlain(summary.operatingProfitMinor)),
+                    listOf(strings("total_income"), Money.minorToPlain(summary.totalIncomeMinor)),
+                    listOf(strings("investment_total"), Money.minorToPlain(summary.totalInvestmentsMinor)),
+                    listOf(strings("cash_balance"), Money.minorToPlain(summary.cashBalanceMinor)),
+                    listOf(strings("total_additional_inv"), Money.minorToPlain(summary.additionalInvestmentsMinor)),
+                    listOf(strings("total_livestock_purchases"), Money.minorToPlain(summary.livestockPurchasesMinor)),
+                    listOf(strings("est_livestock_value"), Money.minorToPlain(summary.estimatedLivestockValueMinor)),
+                    listOf(strings("est_asset_value"), Money.minorToPlain(summary.estimatedAssetValueMinor)),
+                    listOf(strings("outstanding_loans"), Money.minorToPlain(summary.loansOutstandingMinor)),
+                    listOf(strings("outstanding_receivables"), Money.minorToPlain(summary.receivablesOutstandingMinor))
+                )
+            )
+            Spacer(Modifier.height(8.dp))
+        }
+        item {
+            Spacer(Modifier.height(8.dp))
             Text(strings("reports_title"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
             SectionTitle(strings("key_figures"))
@@ -344,12 +366,9 @@ fun ReportsScreen(
                 }, modifier = Modifier.weight(1f)) { Text(strings("export_csv")) }
                 Button(onClick = {
                     scope.launch {
-                        val lines = mutableListOf<String>()
-                        lines.add(report.headers.joinToString(" | "))
-                        report.rows.forEach { r -> lines.add(r.joinToString(" | ")) }
-                        if (report.totalLine.isNotBlank()) { lines.add(""); lines.add(report.totalLine) }
+                        val totalParts = if (report.totalLine.isBlank()) null else report.totalLine.split(" | ")
                         val file = withContext(Dispatchers.IO) {
-                            Exporters.writePdfFile(context, "FarmLedger_${selected}.pdf", report.title, "${profile.name} · ${profile.currencyCode}", lines)
+                            Exporters.writePdfFile(context, "FarmLedger_${selected}.pdf", report.title, "${profile.name} · ${profile.currencyCode}", report.headers, report.rows, totalParts?.firstOrNull(), totalParts?.lastOrNull())
                         }
                         Exporters.shareFile(context, file, "application/pdf", "FarmLedger report")
                     }

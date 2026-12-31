@@ -167,6 +167,24 @@ sales, expenses, income, crops, monthly/annual profit, cash flow, assets,
 inventory, debts), filter by date, then **Export CSV** or **Export PDF**
 and share it (e.g. WhatsApp, email, print for the bank).
 
+**Export any list as PDF or Excel:** every Money/Herd/Farm list — Investments,
+Assets, Expenses, Income, Workers, Livestock, Crops and the Reports figures —
+has **Export PDF** and **Export Excel** buttons. PDF files use the branded
+AHT FARM invoice layout (farm logo, green title box and table, optional
+total, payment-information box with the Darasaalam Bank and Dahabshiil
+accounts, footer bar). Excel files open in Excel/Sheets with a green header
+row and numeric amount columns you can sum yourself. Exports respect the
+date filter and search shown on screen.
+
+**Appearance (Settings → Theme):** choose Light, Dark, or System. Light mode
+is a brighter green/teal/amber palette; Dark mode is a deep-green dark theme.
+The choice is saved on the phone and applied instantly.
+
+**Fingerprint unlock (Settings → PIN lock):** after setting a PIN you can
+turn on **Biometric unlock**. Next time you open the app, unlock with your
+fingerprint or face — the PIN stays as the fallback. Turning the PIN off also
+turns biometrics off. The app icon and lock screen show the AHT FARM logo.
+
 ## 9. Worked example
 
 1. Settings → Add capital **$10,000**. Opening cash $0.

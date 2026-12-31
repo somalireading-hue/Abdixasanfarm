@@ -145,6 +145,18 @@ fun LivestockScreen(
         }
 
 
+        item {
+            val groupNameById = groups.associate { it.id to it.name }
+            ExportButtonsRow(
+                strings, strings("livestock"), profile.name, "FarmLedger_Livestock",
+                headers = listOf(strings("group_label"), strings("tag"), strings("species"), strings("breed"), strings("sex"), strings("status"), strings("purchase_price"), strings("current_value")),
+                rows = groups.map { g ->
+                    listOf(strings("group_label"), g.name, g.species, g.breed, "", "", Money.minorToPlain(g.estimatedValuePerHeadMinor), "")
+                } + data.animals.map { a ->
+                    listOf(strings("individual"), a.tag, a.species, a.breed, a.sex, a.status, Money.minorToPlain(a.purchasePriceMinor), Money.minorToPlain(a.currentValueMinor))
+                }
+            )
+        }
         item { SectionTitle("${strings("groups")} (${groups.size})") }
         if (groups.isEmpty()) item { EmptyState(strings("no_records")) }
         items(groups) { g ->

@@ -22,6 +22,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -62,6 +63,7 @@ fun SettingsScreen(
     strings: UiStrings,
     lang: String,
     onLanguageChange: (String) -> Unit,
+    onThemeChange: (String) -> Unit = {},
     refreshKey: Int,
     onChanged: () -> Unit
 ) {
@@ -91,6 +93,9 @@ fun SettingsScreen(
     }
 
     var newPin by remember { mutableStateOf("") }
+    var themePrefLocal by remember { mutableStateOf<String?>(null) }
+    val themePref = themePrefLocal ?: data?.settings?.get("theme") ?: "system"
+    var bioEnabled by remember(refreshKey) { mutableStateOf(PinStore.isBiometricEnabled(context)) }
     var hasPin by remember(refreshKey) { mutableStateOf(PinStore.hasPin(context)) }
 
     var showCapitalForm by remember { mutableStateOf(false) }
@@ -184,6 +189,29 @@ fun SettingsScreen(
             }
         }
         item {
+            SectionTitle(strings("theme"))
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    ChoiceRow(
+                        listOf(strings("theme_system"), strings("theme_light"), strings("theme_dark")),
+                        when (themePref) {
+                            "light" -> strings("theme_light")
+                            "dark" -> strings("theme_dark")
+                            else -> strings("theme_system")
+                        },
+                        { chosen ->
+                            themePrefLocal = when (chosen) {
+                                strings("theme_light") -> "light"
+                                strings("theme_dark") -> "dark"
+                                else -> "system"
+                            }
+                            onThemeChange(themePrefLocal ?: themePref)
+                        }
+                    )
+                }
+            }
+        }
+        item {
             SectionTitle(strings("language_t"))
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp)) {
@@ -204,10 +232,34 @@ fun SettingsScreen(
                             } else error = strings("new_pin")
                         }) { Text(strings("set_pin")) }
                         if (hasPin) {
-                            OutlinedButton(onClick = { PinStore.clear(context); hasPin = false; info = strings("pin_lock") }) {
+                            OutlinedButton(onClick = { PinStore.clear(context); hasPin = false; bioEnabled = false; info = strings("pin_lock") }) {
                                 Text(strings("remove_pin"))
                             }
                         }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(strings("biometric_unlock"), style = MaterialTheme.typography.titleSmall)
+                            Text(strings("use_fingerprint"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = bioEnabled,
+                            onCheckedChange = { on ->
+                                if (on && !hasPin) {
+                                    error = strings("biometric_requires_pin")
+                                } else if (on && !BiometricUnlock.isAvailable(context)) {
+                                    error = strings("biometric_not_available")
+                                } else {
+                                    bioEnabled = on
+                                    PinStore.setBiometricEnabled(context, on)
+                                    info = strings("saved_ok")
+                                }
+                            }
+                        )
                     }
                 }
             }

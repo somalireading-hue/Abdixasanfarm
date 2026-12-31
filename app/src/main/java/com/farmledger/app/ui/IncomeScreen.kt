@@ -110,6 +110,15 @@ fun IncomeScreen(
                 Column(modifier = Modifier.padding(14.dp)) { BreakdownBars(byCategory, profile) }
             }
         }
+        item {
+            ExportButtonsRow(
+                strings, strings("income"), profile.name, "FarmLedger_Income",
+                headers = listOf(strings("date"), strings("product_sold"), strings("category"), strings("customer"), strings("quantity"), strings("total"), strings("received_amt"), strings("still_outstanding"), strings("payment_method")),
+                rows = filtered.map { listOf(Dates.format(it.epochDay), it.product, it.categoryName, it.customer, "${if (it.quantity == it.quantity.toLong().toDouble()) it.quantity.toLong().toString() else it.quantity.toString()} ${it.unit}", Money.minorToPlain(it.totalMinor), Money.minorToPlain(it.amountReceivedMinor), Money.minorToPlain(it.outstandingMinor), it.paymentMethod) },
+                totalLabel = strings("total"),
+                totalText = moneyText(filtered.sumOf { it.totalMinor }, profile)
+            )
+        }
         item { SectionTitle(strings("income") + " (${filtered.size})") }
         if (filtered.isEmpty()) item { EmptyState(strings("no_records")) }
         items(filtered) { inc ->

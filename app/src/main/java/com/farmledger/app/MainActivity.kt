@@ -2,9 +2,13 @@ package com.farmledger.app
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.biometric.BiometricPrompt
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +43,7 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -58,7 +63,9 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -67,7 +74,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.farmledger.app.R
 import com.farmledger.app.data.FarmRepository
+import com.farmledger.app.ui.BiometricUnlock
 import com.farmledger.app.ui.CropsScreen
 import com.farmledger.app.ui.DashboardScreen
 import com.farmledger.app.ui.ExpensesScreen
@@ -84,26 +93,49 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Redesigned FarmLedger theme (2026): green #1F6B3A, background #F2F5F1, Inter. */
+/** FarmLedger theme (2026): vibrant green light scheme + dark scheme, Inter. */
 private val FarmGreen = Color(0xFF1F6B3A)
 private val FarmBackground = Color(0xFFF2F5F1)
 private val FarmAmber = Color(0xFFEF6C00)
 
 private val FarmScheme = lightColorScheme(
-    primary = FarmGreen,
+    primary = Color(0xFF178A50),
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFDCE9DC),
-    onPrimaryContainer = Color(0xFF14532D),
-    secondary = Color(0xFF2E7D32),
-    tertiary = FarmAmber,
-    background = FarmBackground,
-    onBackground = Color(0xFF14231A),
+    primaryContainer = Color(0xFFCFF3DC),
+    onPrimaryContainer = Color(0xFF0B4D2B),
+    secondary = Color(0xFF0E7C86),
+    onSecondary = Color.White,
+    tertiary = Color(0xFFF59E0B),
+    onTertiary = Color(0xFF3A2503),
+    background = Color(0xFFF3F9F1),
+    onBackground = Color(0xFF0F2417),
     surface = Color.White,
-    onSurface = Color(0xFF14231A),
-    surfaceVariant = Color(0xFFE6EDE4),
-    onSurfaceVariant = Color(0xFF5B6B5B),
-    outline = Color(0xFFC9D4C5),
-    error = Color(0xFFC62828)
+    onSurface = Color(0xFF0F2417),
+    surfaceVariant = Color(0xFFDFEFDF),
+    onSurfaceVariant = Color(0xFF43604B),
+    outline = Color(0xFFA9C7B2),
+    error = Color(0xFFD32F2F),
+    onError = Color.White
+)
+
+private val FarmDarkScheme = darkColorScheme(
+    primary = Color(0xFF57D992),
+    onPrimary = Color(0xFF052E16),
+    primaryContainer = Color(0xFF14532D),
+    onPrimaryContainer = Color(0xFFBBF7D0),
+    secondary = Color(0xFF2DD4BF),
+    onSecondary = Color(0xFF04211D),
+    tertiary = Color(0xFFFBBF24),
+    onTertiary = Color(0xFF382503),
+    background = Color(0xFF0A1610),
+    onBackground = Color(0xFFE7F5EA),
+    surface = Color(0xFF14241A),
+    onSurface = Color(0xFFE7F5EA),
+    surfaceVariant = Color(0xFF1E3327),
+    onSurfaceVariant = Color(0xFFA7C4B0),
+    outline = Color(0xFF33503D),
+    error = Color(0xFFF87171),
+    onError = Color(0xFF2A0606)
 )
 
 private val FarmShapes = Shapes(
@@ -140,15 +172,11 @@ private val FarmTypography = Typography(
     labelSmall = interStyle(FontWeight.Medium, 11, 15)
 )
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme(colorScheme = FarmScheme, shapes = FarmShapes, typography = FarmTypography) {
-                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    FarmLedgerApp()
-                }
-            }
+            FarmLedgerApp()
         }
     }
 }
@@ -156,7 +184,7 @@ class MainActivity : ComponentActivity() {
 /** Line icons for the bottom navigation, drawn to match the design mock. */
 @Composable
 private fun NavGlyph(kind: String, selected: Boolean) {
-    val color = if (selected) FarmGreen else Color(0xFF71806F)
+    val color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
     Canvas(modifier = Modifier.size(26.dp)) {
         val w = size.width
         val h = size.height
@@ -247,9 +275,9 @@ private fun BottomNavBar(current: String, strings: UiStrings, onSelect: (String)
         "farm" to strings("nav_farm"),
         "more" to strings("nav_more")
     )
-    Surface(color = Color.White, tonalElevation = 3.dp) {
+    Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 3.dp) {
         Column {
-            HorizontalDivider(color = Color(0xFFE1E8DC), thickness = 1.dp)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), thickness = 1.dp)
             Row(
                 modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp, vertical = 7.dp),
                 horizontalArrangement = Arrangement.SpaceAround
@@ -263,7 +291,7 @@ private fun BottomNavBar(current: String, strings: UiStrings, onSelect: (String)
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(if (selected) Color(0xFFDCE9DC) else Color.Transparent)
+                                .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
                                 .padding(horizontal = 16.dp, vertical = 5.dp),
                             contentAlignment = Alignment.Center
                         ) {
@@ -273,7 +301,7 @@ private fun BottomNavBar(current: String, strings: UiStrings, onSelect: (String)
                         Text(
                             label,
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (selected) FarmGreen else Color(0xFF71806F),
+                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             fontSize = 11.sp
                         )
@@ -291,10 +319,48 @@ private fun FarmLedgerApp() {
     val scope = rememberCoroutineScope()
 
     var lang by remember { mutableStateOf("en") }
+    var themePref by remember { mutableStateOf("system") }
     LaunchedEffect(Unit) {
         lang = withContext(Dispatchers.IO) { runCatching { repo.getSetting("language", "en") }.getOrDefault("en") }
+        themePref = withContext(Dispatchers.IO) { runCatching { repo.getSetting("theme", "system") }.getOrDefault("system") }
     }
     val strings = UiStrings.of(lang)
+    val dark = when (themePref) {
+        "dark" -> true
+        "light" -> false
+        else -> isSystemInDarkTheme()
+    }
+    MaterialTheme(
+        colorScheme = if (dark) FarmDarkScheme else FarmScheme,
+        shapes = FarmShapes,
+        typography = FarmTypography
+    ) {
+        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            FarmLedgerBody(
+                repo = repo, strings = strings, lang = lang,
+                onLanguageChange = { newLang ->
+                    lang = newLang
+                    scope.launch { withContext(Dispatchers.IO) { runCatching { repo.setSetting("language", newLang) } } }
+                },
+                onThemeChange = { newTheme ->
+                    themePref = newTheme
+                    scope.launch { withContext(Dispatchers.IO) { runCatching { repo.setSetting("theme", newTheme) } } }
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun FarmLedgerBody(
+    repo: FarmRepository,
+    strings: UiStrings,
+    lang: String,
+    onLanguageChange: (String) -> Unit,
+    onThemeChange: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     var unlocked by remember { mutableStateOf(false) }
     val needsPin = remember { PinStore.hasPin(context) }
@@ -335,7 +401,7 @@ private fun FarmLedgerApp() {
     }
 
     Scaffold(
-        containerColor = FarmBackground,
+        containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
             BottomNavBar(current = tab, strings = strings) { key ->
                 tab = key
@@ -427,10 +493,8 @@ private fun FarmLedgerApp() {
                                 } else {
                                     SettingsScreen(
                                         repo, strings, lang,
-                                        onLanguageChange = { newLang ->
-                                            lang = newLang
-                                            scope.launch { withContext(Dispatchers.IO) { runCatching { repo.setSetting("language", newLang) } } }
-                                        },
+                                        onLanguageChange = onLanguageChange,
+                                        onThemeChange = onThemeChange,
                                         refreshKey = refreshKey,
                                         onChanged = { bump() }
                                     )
@@ -454,10 +518,10 @@ private fun MoreCard(icon: androidx.compose.ui.graphics.vector.ImageVector, titl
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
-                modifier = Modifier.size(52.dp).clip(CircleShape).background(Color(0xFFDCE9DC)),
+                modifier = Modifier.size(52.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, contentDescription = null, tint = FarmGreen, modifier = Modifier.size(26.dp))
+                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
             }
             Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -474,29 +538,50 @@ private fun PinGate(strings: UiStrings, onUnlock: () -> Unit) {
     val context = LocalContext.current
     var pin by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    val activity = context as? FragmentActivity
+    val bioEnabled = remember { PinStore.isBiometricEnabled(context) }
+    val bioAvailable = remember { BiometricUnlock.isAvailable(context) }
+    fun promptBiometric() {
+        val act = activity ?: return
+        BiometricUnlock.authenticate(
+            act,
+            strings("fingerprint_prompt_title"),
+            strings("fingerprint_prompt_subtitle"),
+            strings("enter_pin"),
+            onSuccess = { onUnlock() },
+            onError = { code ->
+                if (code != BiometricPrompt.ERROR_NEGATIVE_BUTTON && code != BiometricPrompt.ERROR_USER_CANCELED) {
+                    error = strings("biometric_not_available")
+                }
+            }
+        )
+    }
+    LaunchedEffect(Unit) {
+        if (bioEnabled && bioAvailable) promptBiometric()
+    }
     Box(
-        modifier = Modifier.fillMaxSize().background(FarmGreen),
+        modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primary),
         contentAlignment = Alignment.Center
     ) {
         Card(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 28.dp),
             shape = RoundedCornerShape(26.dp),
-            colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color.White)
+            colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(
                 modifier = Modifier.padding(26.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Box(
-                    modifier = Modifier.size(64.dp).clip(CircleShape).background(FarmGreen),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Filled.Lock, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
-                }
+                Image(
+                    painter = painterResource(R.drawable.aht_logo),
+                    contentDescription = strings("app_name"),
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxWidth(0.78f).height(118.dp)
+                )
                 Spacer(Modifier.height(10.dp))
                 Text(strings("app_name"), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
                 Spacer(Modifier.height(8.dp))
-                Icon(Icons.Filled.Lock, contentDescription = null, tint = FarmGreen)
+                Icon(Icons.Filled.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.height(16.dp))
                 OutlinedTextField(
                     value = pin,
@@ -515,6 +600,12 @@ private fun PinGate(strings: UiStrings, onUnlock: () -> Unit) {
                     if (PinStore.verify(context, pin)) onUnlock() else error = strings("wrong_pin")
                 }, modifier = Modifier.fillMaxWidth()) {
                     Text(strings("unlock"))
+                }
+                if (bioEnabled && bioAvailable) {
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(onClick = { promptBiometric() }, modifier = Modifier.fillMaxWidth()) {
+                        Text(strings("use_fingerprint"))
+                    }
                 }
             }
         }

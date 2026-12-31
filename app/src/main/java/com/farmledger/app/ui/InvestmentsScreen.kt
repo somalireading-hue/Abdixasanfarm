@@ -105,6 +105,15 @@ fun InvestmentsScreen(
                 Column(modifier = Modifier.padding(14.dp)) { BreakdownBars(byCategory, profile) }
             }
         }
+        item {
+            ExportButtonsRow(
+                strings, strings("investments"), profile.name, "FarmLedger_Investments",
+                headers = listOf(strings("date"), strings("investment_name"), strings("category"), strings("supplier"), strings("amount"), strings("payment_method"), strings("notes")),
+                rows = filtered.map { listOf(Dates.format(it.epochDay), it.name, it.categoryName, it.supplier, Money.minorToPlain(it.amountMinor), it.paymentMethod, it.notes) },
+                totalLabel = strings("total"),
+                totalText = moneyText(filtered.sumOf { it.amountMinor }, profile)
+            )
+        }
         item { SectionTitle(strings("investments") + " (${filtered.size})") }
         if (filtered.isEmpty()) {
             item { EmptyState(strings("no_records")) }
@@ -123,6 +132,15 @@ fun InvestmentsScreen(
                     IconButton(onClick = { deleteTarget = inv }) { Icon(Icons.Filled.Delete, contentDescription = strings("delete")) }
                 }
             }
+        }
+        item {
+            ExportButtonsRow(
+                strings, strings("assets"), profile.name, "FarmLedger_Assets",
+                headers = listOf(strings("date"), strings("asset_name"), strings("category"), strings("status"), strings("purchase_price"), strings("current_value")),
+                rows = data.assets.map { listOf(Dates.format(it.purchaseEpochDay), it.name, it.category, it.status, Money.minorToPlain(it.purchaseCostMinor), Money.minorToPlain(it.currentValueMinor)) },
+                totalLabel = strings("total") + " (" + strings("purchase_price") + ")",
+                totalText = moneyText(data.assets.sumOf { it.purchaseCostMinor }, profile)
+            )
         }
         item {
             SectionTitle("${strings("assets")} (${data.assets.size})")

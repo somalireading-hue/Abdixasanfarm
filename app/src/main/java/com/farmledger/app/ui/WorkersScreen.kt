@@ -186,6 +186,24 @@ fun WorkersScreen(
             }
             Spacer(Modifier.height(6.dp))
         }
+        item {
+            ExportButtonsRow(
+                strings, strings("workers"), profile.name, "FarmLedger_Workers",
+                headers = listOf(strings("worker_name"), strings("role"), strings("phone"), strings("monthly_salary"), strings("start_date"), strings("leaving_date"), strings("status"), strings("total_paid"), strings("salary_owed")),
+                rows = workers.map { w ->
+                    val st = statements[w.id].orEmpty()
+                    val paidTotal = data.salaryPayments.filter { it.workerId == w.id }.sumOf { it.amountMinor }
+                    listOf(
+                        w.name, w.role, w.phone, Money.minorToPlain(w.monthlySalaryMinor),
+                        Dates.format(w.startEpochDay), if (w.leftEpochDay > 0L) Dates.format(w.leftEpochDay) else "—",
+                        if (w.status == "ACTIVE") strings("active") else strings("left_s"),
+                        Money.minorToPlain(paidTotal), Money.minorToPlain(SalaryCalculator.totalOwed(st))
+                    )
+                },
+                totalLabel = strings("salary_owed"),
+                totalText = moneyText(totalOwedAll, profile)
+            )
+        }
         item { SectionTitle("${strings("workers")} (${workers.size})") }
         if (workers.isEmpty()) item { EmptyState(strings("no_records")) }
         items(workers) { w ->

@@ -103,6 +103,15 @@ fun ExpensesScreen(
                 Column(modifier = Modifier.padding(14.dp)) { BreakdownBars(byCategory, profile) }
             }
         }
+        item {
+            ExportButtonsRow(
+                strings, strings("expenses"), profile.name, "FarmLedger_Expenses",
+                headers = listOf(strings("date"), strings("description"), strings("category"), strings("supplier"), strings("amount"), strings("payment_method"), strings("notes")),
+                rows = filtered.map { listOf(Dates.format(it.epochDay), it.description, it.categoryName, it.supplier, Money.minorToPlain(it.amountMinor), it.paymentMethod, it.notes) },
+                totalLabel = strings("total"),
+                totalText = moneyText(filtered.sumOf { it.amountMinor }, profile)
+            )
+        }
         item { SectionTitle(strings("expenses") + " (${filtered.size})") }
         if (filtered.isEmpty()) item { EmptyState(strings("no_records")) }
         items(filtered) { exp ->

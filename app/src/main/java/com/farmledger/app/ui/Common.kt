@@ -70,6 +70,7 @@ import com.farmledger.app.data.FarmRepository
 import com.farmledger.app.domain.Dates
 import com.farmledger.app.domain.Money
 import com.farmledger.app.domain.MonthBucket
+import com.farmledger.app.export.Exporters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -99,7 +100,7 @@ fun PillButton(
     filled: Boolean = false,
     compact: Boolean = false
 ) {
-    val bg = if (selected || filled) FarmGreenColor else FarmPillBg
+    val bg = if (selected || filled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
     val fg = if (selected || filled) androidx.compose.ui.graphics.Color.White else MaterialTheme.colorScheme.onSurface
     androidx.compose.material3.Surface(
         shape = androidx.compose.foundation.shape.CircleShape,
@@ -589,4 +590,51 @@ fun txTypeLabel(strings: UiStrings, txType: String): String = when (txType) {
     "LOAN_REPAYMENT" -> strings("tx_loan_repayment")
     "OWNER_WITHDRAWAL" -> strings("tx_owner_withdrawal")
     else -> txType
+}
+
+/**
+ * PDF + Excel export buttons for a list screen. [rows] are plain strings
+ * (money pre-formatted with Money.minorToPlain so Excel cells stay numeric).
+ */
+@Composable
+fun ExportButtonsRow(
+    strings: UiStrings,
+    title: String,
+    subtitle: String,
+    fileBase: String,
+    headers: List<String>,
+    rows: List<List<String>>,
+    totalLabel: String? = null,
+    totalText: String? = null
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val xlsxMime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        OutlinedButton(
+            onClick = {
+                scope.launch {
+                    val file = withContext(Dispatchers.IO) {
+                        Exporters.writePdfFile(context, "$fileBase.pdf", title, subtitle, headers, rows, totalLabel, totalText)
+                    }
+                    Exporters.shareFile(context, file, "application/pdf", strings("share_t"))
+                }
+            },
+            modifier = Modifier.weight(1f)
+        ) { Text(strings("export_pdf_short")) }
+        OutlinedButton(
+            onClick = {
+                scope.launch {
+                    val file = withContext(Dispatchers.IO) {
+                        Exporters.writeXlsxFile(context, fileBase, title, headers, rows, totalLabel, totalText)
+                    }
+                    Exporters.shareFile(context, file, xlsxMime, strings("share_t"))
+                }
+            },
+            modifier = Modifier.weight(1f)
+        ) { Text(strings("export_excel_short")) }
+    }
 }

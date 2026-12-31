@@ -36,6 +36,18 @@ Buying a breeding goat for $100 = livestock asset purchase. Feeding that goat = 
 
 ## Features
 
+- **AHT FARM branding:** farm logo is the app icon and appears on the lock
+  screen and Home header; PDF reports use the farm's invoice layout (logo,
+  green title box/table, payment-information box, footer).
+- **Light / Dark / System theme:** vibrant green-teal-amber light mode or a
+  deep-green dark mode, chosen in Settings and saved on-device.
+- **Export anything as PDF or Excel:** per-list export buttons on
+  Investments, Assets, Expenses, Income, Workers, Livestock, Crops and
+  Reports — branded multi-page PDFs plus real `.xlsx` workbooks with styled
+  headers.
+- **Fingerprint unlock:** optional biometric unlock (AndroidX Biometric) as
+  an alternative to the existing PIN lock; a PIN is required first.
+
 - **Workers & monthly salaries:** add workers (name, role, phone, monthly salary, start date, Active/Left), record each monthly salary payment once per worker per month (YYYY-MM) as a *Workers' salaries* operating expense, with paid-this-month status and full payment history. Bottom-navigation UI (Home · Money · Herd · Farm · More) in green `#1F6B3A` on `#F2F5F1`, Inter font, English/Somali.
 
 **Dashboard** — capital invested, additional investments, income, operating

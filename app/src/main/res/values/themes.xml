@@ -2,6 +2,6 @@
 <resources>
     <style name="Theme.FarmLedger" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@android:color/white</item>
-        <item name="android:statusBarColor">#2E7D32</item>
+        <item name="android:statusBarColor">#178A50</item>
     </style>
 </resources>

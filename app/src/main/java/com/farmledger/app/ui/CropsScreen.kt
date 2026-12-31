@@ -39,6 +39,7 @@ import com.farmledger.app.data.FieldEntity
 import com.farmledger.app.data.HarvestEntity
 import com.farmledger.app.domain.Dates
 import com.farmledger.app.domain.FinanceCalculator
+import com.farmledger.app.domain.Money
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -97,6 +98,25 @@ fun CropsScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(vertical = 8.dp)
+            )
+        }
+        item {
+            val fieldNameById = data.fields.associate { it.id to it.name }
+            ExportButtonsRow(
+                strings, strings("crop_cycles"), profile.name, "FarmLedger_Crops",
+                headers = listOf(strings("field_name"), strings("crop_name"), strings("planting_date"), strings("status"), strings("cycle_expenses"), strings("cycle_sales"), strings("crop_profit")),
+                rows = data.cycles.map { c ->
+                    val cExp = data.expenses.filter { it.cropCycleId == c.id }.sumOf { it.amountMinor }
+                    val cInc = data.incomes.filter { it.cropCycleId == c.id }.sumOf { it.totalMinor }
+                    val statusLabel = when (c.status) {
+                        "GROWING" -> strings("status_growing")
+                        "HARVESTED" -> strings("status_harvested")
+                        else -> strings("status_closed")
+                    }
+                    listOf(fieldNameById[c.fieldId] ?: "", c.cropName, Dates.format(c.plantingEpochDay), statusLabel, Money.minorToPlain(cExp), Money.minorToPlain(cInc), Money.minorToPlain(cInc - cExp))
+                },
+                totalLabel = strings("crop_profit"),
+                totalText = moneyText(data.cycles.sumOf { c -> data.incomes.filter { it.cropCycleId == c.id }.sumOf { it.totalMinor } - data.expenses.filter { it.cropCycleId == c.id }.sumOf { it.amountMinor } }, profile)
             )
         }
         item { SectionTitle("${strings("fields")} (${data.fields.size})") }
