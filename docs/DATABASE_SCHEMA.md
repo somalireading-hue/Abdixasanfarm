@@ -1,0 +1,67 @@
+# FarmLedger Database Schema (Room / SQLite)
+
+Database file: `farmledger.db` (Android app, on-device, offline).
+Version 1. **No destructive-migration fallback is configured** — schema
+changes must ship with explicit `Migration` objects so farm history can
+never be silently wiped by an update.
+
+Conventions: money = `Long` minor units (hundredths, exact integer math);
+dates = epoch days (`LocalDate.toEpochDay()`), nullable `Long` = unset;
+ids are auto-generated; derived totals are **never** stored as editable
+numbers — summaries are always recomputed from records
+(`domain/Finance.kt`).
+
+## Tables
+
+| Table | Purpose |
+|---|---|
+| `farm_profile` | Single row: farm name/owner/location, currency code+symbol, opening cash |
+| `app_setting` | Key-value settings (language, custom units, …) |
+| `category` | EXPENSE / INCOME / INVESTMENT categories (seeded defaults systemKey-stable + custom) |
+| `financial_transaction` | **The ledger.** One row per money event: type (`CAPITAL_IN`, `ADDITIONAL_INVESTMENT`, `LIVESTOCK_PURCHASE`, `OPERATING_EXPENSE`, `INCOME_CASH`, `LOAN_RECEIVED`, `LOAN_REPAYMENT`, `OWNER_WITHDRAWAL`), amountMinor (cash magnitude; direction by type), date, category snapshot, party, payment method, `relatedType/relatedId`, receipt path, notes |
+| `investment` | Investment detail (name, category, amount, date, supplier, receipt, notes), links `txId` + optional `assetId` |
+| `farm_asset` | Equipment/buildings/vehicles/land improvements: purchase cost, current estimated value, status |
+| `livestock_group` | Herd groups: species, breed, location, estimated value/head |
+| `livestock_animal` | Individual animals: tag, species/breed/sex, birth/age, purchase price/date, current value, weight+unit, group, location, health, status, photo |
+| `livestock_movement` | PURCHASE / BIRTH / RECEIVED / TRANSFER_IN / TRANSFER_OUT / SALE / DEATH / GIVEN_AWAY with quantity, prices, species snapshot, tx/income links. **Counts are derived from movements.** |
+| `health_record` | Vet visits/medicine/vaccinations/treatments/diseases, dates, next-due, cost → linked expense tx |
+| `feed_record` | Feed type/quantity/unit/cost/group → linked expense tx |
+| `field` | Fields/plots: name, size value+unit, location |
+| `crop_cycle` | Crop per field: planting date, status, notes |
+| `harvest` | Harvest quantity/unit/date per cycle |
+| `expense` | Expense detail linked to exactly one `OPERATING_EXPENSE` tx; optional group/cycle links |
+| `income` | Sale detail: product, quantity/unit, unit price, total, **received**, category+key, customer, payment, optional movement/group/animal/cycle links. Outstanding = total − received (derived) |
+| `customer` / `supplier` | Remembered parties for fast entry |
+| `loan` / `loan_payment` | Loans (principal, dates, interest) + repayments; each creates its ledger tx. Outstanding derived |
+| `payment_record` | Later customer payments against an income record (+ its own cash tx) |
+| `attachment` | Generic receipt/photo attachments by entity |
+| `audit_log` | CREATE/UPDATE/DELETE history with before/after snapshots |
+
+## Integrity rules (enforced in `data/Repository.kt`, atomically)
+
+1. Each detail record creates **exactly one** ledger transaction of the
+   correct type — purchases of animals/assets can never also be expenses.
+2. Livestock sale = SALE movement + income record + cash tx, validated
+   against current count (derived from movements); purchase movements are
+   never modified by sales. Deleting a sale deletes its income/movement and
+   restores the animal; deleting a purchase that later sales depend on is
+   blocked.
+3. Feed/health costs create their expense + tx once, linked by `txId`.
+4. Loan payments cannot exceed outstanding; customer payments cannot
+   exceed the income outstanding.
+5. No FK cascades: deleting a parent (e.g. a field) never silently deletes
+   financial history. All deletes are explicit and audit-logged.
+
+## Backup format
+
+Android export = the complete SQLite file (WAL-checkpointed), Base64-wrapped
+in a JSON envelope `{app:"FarmLedger", backupVersion:1, createdAt, dbBase64}`.
+Restore validates the `SQLite format 3` header, closes Room, removes WAL
+sidecars, writes the file, and restarts the process so Room re-opens the
+restored database. The web version exports its full JSON state instead.
+
+## Web version storage
+
+`localStorage["farmledger-web-v1"]` holds the same entities as JSON with the
+same ledger types and rules (`webapp/calc.js` mirrors `Finance.kt` +
+`Repository.kt` semantics and is tested by `webapp/calc.test.js`).

@@ -392,6 +392,7 @@ fun BreakdownBars(values: Map<String, Long>, profile: FarmProfileEntity) {
         return
     }
     val maxVal = values.values.maxOrNull()?.coerceAtLeast(1L) ?: 1L
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant
     Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
         values.entries.sortedByDescending { it.value }.forEach { (label, amount) ->
             Column {
@@ -407,7 +408,7 @@ fun BreakdownBars(values: Map<String, Long>, profile: FarmProfileEntity) {
                     ) {
                         Canvas(modifier = Modifier.fillMaxWidth().height(10.dp)) {
                             drawRect(
-                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                color = trackColor,
                                 size = Size(size.width, size.height)
                             )
                             val frac = (amount.toFloat() / maxVal.toFloat()).coerceIn(0f, 1f)

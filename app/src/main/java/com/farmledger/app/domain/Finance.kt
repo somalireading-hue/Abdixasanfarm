@@ -44,7 +44,7 @@ enum class MovementType {
 
     companion object {
         fun fromName(name: String): MovementType =
-            entries.firstOrNull { it.name == name } ?: PURCHASE
+            values().firstOrNull { it.name == name } ?: PURCHASE
 
         fun isAddition(type: MovementType): Boolean =
             type == PURCHASE || type == BIRTH || type == RECEIVED || type == TRANSFER_IN

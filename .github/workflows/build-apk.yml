@@ -53,10 +53,37 @@ jobs:
           chmod +x gradlew
 
       - name: Run JVM unit tests (calculations + Room on Robolectric)
-        run: ./gradlew testDebugUnitTest --stacktrace
+        run: |
+          set -o pipefail
+          ./gradlew testDebugUnitTest --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle-test.log"
+
+      - name: Surface test/compile errors as annotations
+        if: failure()
+        run: |
+          LOG="$RUNNER_TEMP/gradle-test.log"
+          if [ -f "$LOG" ]; then
+            grep -E "^e: |error:|FAILED|AssertionError|expected|Unresolved|Type mismatch" "$LOG" | head -n 40 | while IFS= read -r line; do echo "::error::$line"; done
+            echo "::error::--- gradle log tail ---"
+            tail -n 25 "$LOG" | while IFS= read -r line; do echo "::error::$line"; done
+          fi
+          grep -h -o 'message="[^"]*"' app/build/test-results/testDebugUnitTest/*.xml 2>/dev/null | head -n 20 | while IFS= read -r line; do echo "::error::TESTFAIL $line"; done
+          true
 
       - name: Build debug APK
-        run: ./gradlew assembleDebug --stacktrace
+        run: |
+          set -o pipefail
+          ./gradlew assembleDebug --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"
+
+      - name: Surface build errors as annotations
+        if: failure()
+        run: |
+          LOG="$RUNNER_TEMP/gradle-build.log"
+          if [ -f "$LOG" ]; then
+            grep -E "^e: |error:|FAILED|Unresolved|Type mismatch" "$LOG" | head -n 40 | while IFS= read -r line; do echo "::error::$line"; done
+            echo "::error::--- gradle log tail ---"
+            tail -n 25 "$LOG" | while IFS= read -r line; do echo "::error::$line"; done
+          fi
+          true
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
