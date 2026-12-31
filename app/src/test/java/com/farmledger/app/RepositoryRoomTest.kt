@@ -207,14 +207,15 @@ class RepositoryRoomTest {
         assertEquals(4, data.salaryRates.size)
 
         // Cash: +$1,324 shop-account loan -$3,044 solar -$991 maintenance = -$2,710.
-        val summary = FinanceCalculator.summarize(repo.toLedger(data))
+        // Evaluate as of 2026-12-31 explicitly (not the runner's today).
+        val evalDay = java.time.LocalDate.of(2026, 12, 31).toEpochDay()
+        val summary = FinanceCalculator.summarize(repo.toLedger(data), null, evalDay)
         assertEquals(-271_000L, summary.cashBalanceMinor)
         assertEquals(132_400L, summary.loansOutstandingMinor)
         assertEquals(99_100L, summary.operatingExpensesMinor)
 
         // On 2026-12-31 December salaries are due (Saleebaan $200 + 3 x $100),
         // owed but not yet paid, so cash above is unaffected by the $500 owed.
-        val evalDay = java.time.LocalDate.of(2026, 12, 31).toEpochDay()
         val totalOwed = data.workers.sumOf { w ->
             com.farmledger.app.domain.SalaryCalculator.totalOwed(repo.salaryStatement(w, evalDay))
         }
