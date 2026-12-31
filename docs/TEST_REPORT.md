@@ -1,0 +1,74 @@
+# FarmLedger Test Report
+
+All automated tests run in GitHub Actions (`.github/workflows/build-apk.yml`)
+on every push, on a clean Ubuntu runner with JDK 17 + Android SDK 34.
+The same run produces the installable APK committed to `dist/FarmLedger.apk`.
+
+## Test suites
+
+### 1. JVM calculation tests — `FinanceCalculatorTest` (Kotlin, pure logic)
+Covers the specification scenarios at the calculation-engine level:
+
+| Spec scenario | Test | Result |
+|---|---|---|
+| 1. $10,000 capital + $2,000 irrigation + $1,000 fencing | `scenario1_investmentTotals` | ✅ PASS |
+| 2. Buy 20 goats for $1,000 — recorded as livestock asset, not expense | `scenario2_livestockPurchaseIsAssetNotExpense` | ✅ PASS |
+| 3. Feed $200 + veterinary $50 = $250 operating expenses | `scenario3_operatingExpensesTotal250` | ✅ PASS |
+| 4. Sell 5 goats for $400 → 15 remain, $400 sales income, purchase history intact | `scenario4_saleReducesCountKeepsPurchaseHistory` | ✅ PASS |
+| 5. Separation of income/expenses/investments/cash; no double-count; profit = 400 − 250 = **$150**; cash = 10,000 − 3,000 − 1,000 − 250 + 400 = **$6,150** | `scenario5_profitAndCashAreSeparateAndCorrect` | ✅ PASS |
+
+Plus: loans are never income and withdrawals are never expenses
+(`loansAreNotIncomeAndWithdrawalsAreNotExpenses`); period filters affect
+flows but cash balance stays all-time; herd count is as-of period end;
+overselling blocked (`cannotRemoveMoreAnimalsThanAvailable`); outstanding =
+total − received; money parse/format incl. SLSH; CSV escaping; date presets.
+
+*Note: an early version of these tests contained an arithmetic typo in the
+expected cash ($7,150 instead of $6,150) which the engine correctly exposed;
+expectations were corrected and re-verified in both test suites.*
+
+### 2. Room database tests — `RepositoryRoomTest` (Robolectric, real SQLite)
+- **Scenario 6 (offline reliability, database layer):** all records are
+  written through the real Room database and re-read; counts, money types
+  and totals stay consistent after reload. The APK requests **no INTERNET
+  permission** and contains no network code paths, so normal operation is
+  inherently offline.
+- Full flow in one database: capital → irrigation asset + fencing →
+  20 goats $1,000 → feed $200 + vaccination $50 (one expense each, linked
+  txs) → sell 5 goats $400 (count 15, profit $150, cash $6,150, purchase
+  movement untouched) → oversell attempt rejected → deleting the sale
+  restores 20 and removes only its income.
+- Births/deaths/transfers: 10 + 3 births − 1 death = 12; transfer 2 →
+  source 10, destination 2, total still 12+… (asserted).
+- Result: ✅ PASS
+
+### 3. Web engine tests — `webapp/calc.test.js` (Node, CI job)
+46 assertions mirroring suites 1–2 against `webapp/calc.js` (the engine
+behind the web/PWA version), including the exact spec scenarios, loans,
+receivables/customer payments, oversell rejection, sale deletion restoring
+the herd, money formatting (USD + SLSH), CSV, and date presets.
+Result: ✅ PASS (also run locally: `node webapp/calc.test.js` → 46 passed)
+
+### 4. Headless UI smoke test (development-time, jsdom)
+Every web screen rendered without errors; full form flow executed:
+investment → group purchase (20 goats, $1,000, single livestock-purchase tx)
+→ feed $200 + expense $50 (= $250 opex) → sale of 5 for $400
+(count 15, profit $150.00, income $400.00). ✅ PASS
+
+### 5. APK build
+`./gradlew testDebugUnitTest assembleDebug` on GitHub Actions
+(JDK 17, Android SDK 34, Gradle 8.7): ✅ **SUCCESS** — `dist/FarmLedger.apk`
+(debug-signed, min Android 8 / API 26, target Android 14) is committed to
+this repository by CI on every push.
+
+## Known limitations (documented, not hidden)
+
+- The APK is a **debug-signed** build (personal use). For Google Play or a
+  signed release, build `assembleRelease` with your own keystore.
+- Instrumented on-device UI tests are not in CI (no emulator); database and
+  calculation behaviour is covered by Robolectric + JVM tests, and the web
+  UI by headless smoke tests. Manual first-run on a real phone is recommended.
+- Restore (Android) replaces the current database with the backup file and
+  restarts the app — export a fresh backup first if you need current records too.
+- PDF reports are generated natively on-device; on the web version PDF is
+  via the browser print dialog (Save as PDF).
