@@ -388,6 +388,88 @@ object Csv {
     }
 }
 
+/**
+ * Monthly salary owed calculation.
+ *
+ * A month is "due" on its last day. Due months run from the worker's start
+ * month up to (and including) the leaving month, and only once the month-end
+ * has been reached. Each due month's amount is the salary rate in effect on
+ * that month's last day, so earlier months keep their old rate after a raise.
+ * Payments may be made in parts for a month; what is owed for a month is
+ * rate - paid (never below zero). Unpaid salary is NOT a transaction: it does
+ * not reduce cash or profit until a payment is recorded.
+ */
+object SalaryCalculator {
+
+    data class RatePoint(val effectiveEpochDay: Long, val amountMinor: Long)
+
+    data class MonthOwed(
+        val monthKey: String, // yyyy-MM
+        val rateMinor: Long,
+        val paidMinor: Long
+    ) {
+        val owedMinor: Long get() = maxOf(0L, rateMinor - paidMinor)
+        val fullyPaid: Boolean get() = paidMinor >= rateMinor
+        val hasPayment: Boolean get() = paidMinor > 0L
+    }
+
+    fun monthKeyOf(epochDay: Long): String =
+        YearMonth.from(LocalDate.ofEpochDay(epochDay)).format(DateTimeFormatter.ofPattern("yyyy-MM", Locale.US))
+
+    fun monthEndEpochDay(monthKey: String): Long =
+        YearMonth.parse(monthKey, DateTimeFormatter.ofPattern("yyyy-MM", Locale.US)).atEndOfMonth().toEpochDay()
+
+    /** Month keys that are due: every month from the start month whose last
+     *  day has been reached, stopping at the leaving month (leftEpochDay = 0
+     *  means still employed). */
+    fun dueMonthKeys(startEpochDay: Long, leftEpochDay: Long, todayEpochDay: Long): List<String> {
+        if (startEpochDay <= 0L || todayEpochDay <= 0L) return emptyList()
+        val startMonth = YearMonth.from(LocalDate.ofEpochDay(startEpochDay))
+        val leftMonth = if (leftEpochDay > 0L) YearMonth.from(LocalDate.ofEpochDay(leftEpochDay)) else null
+        val out = ArrayList<String>()
+        var m = startMonth
+        while (true) {
+            val end = m.atEndOfMonth().toEpochDay()
+            if (end > todayEpochDay) break
+            if (leftMonth != null && m.isAfter(leftMonth)) break
+            out.add(m.format(DateTimeFormatter.ofPattern("yyyy-MM", Locale.US)))
+            m = m.plusMonths(1)
+        }
+        return out
+    }
+
+    /** Salary rate for a month = latest rate effective on or before its last day. */
+    fun rateForMonth(monthKey: String, rates: List<RatePoint>, fallbackMinor: Long): Long {
+        val end = monthEndEpochDay(monthKey)
+        return rates.filter { it.effectiveEpochDay <= end }
+            .maxByOrNull { it.effectiveEpochDay }?.amountMinor ?: fallbackMinor
+    }
+
+    /** Full statement of due months for one worker.
+     *  payments = (monthKey being paid for -> amountMinor), part payments included. */
+    fun statement(
+        startEpochDay: Long,
+        leftEpochDay: Long,
+        fallbackMonthlyMinor: Long,
+        rates: List<RatePoint>,
+        payments: List<Pair<String, Long>>,
+        todayEpochDay: Long
+    ): List<MonthOwed> {
+        val paidByMonth = payments.groupBy({ it.first }, { it.second }).mapValues { (_, v) -> v.sum() }
+        return dueMonthKeys(startEpochDay, leftEpochDay, todayEpochDay).map { mk ->
+            MonthOwed(
+                monthKey = mk,
+                rateMinor = rateForMonth(mk, rates, fallbackMonthlyMinor),
+                paidMinor = paidByMonth[mk] ?: 0L
+            )
+        }
+    }
+
+    fun totalOwed(rows: List<MonthOwed>): Long = rows.sumOf { it.owedMinor }
+
+    fun oldestUnpaid(rows: List<MonthOwed>): MonthOwed? = rows.firstOrNull { it.owedMinor > 0L }
+}
+
 object Dates {
     private val displayFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.US)
 

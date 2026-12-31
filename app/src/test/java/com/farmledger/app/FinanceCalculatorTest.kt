@@ -10,7 +10,9 @@ import com.farmledger.app.domain.Money
 import com.farmledger.app.domain.MovementSnap
 import com.farmledger.app.domain.MovementType
 import com.farmledger.app.domain.TxSnap
+import com.farmledger.app.domain.SalaryCalculator
 import com.farmledger.app.domain.TxType
+import java.time.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -187,5 +189,62 @@ class FinanceCalculatorTest {
         val today = Dates.todayEpochDay()
         val (tf, tt) = Dates.presetRange("today")
         assertEquals(today, tf); assertEquals(today, tt)
+    }
+
+    @Test
+    fun salaryOwedJackExample() {
+        // Jack: $50/month from 2026-08-01, no payments, evaluated 2026-12-31
+        // -> Aug, Sep, Oct, Nov, Dec are due (a month is due on its last day) = $250.
+        val start = LocalDate.of(2026, 8, 1).toEpochDay()
+        val today = LocalDate.of(2026, 12, 31).toEpochDay()
+        val rows = SalaryCalculator.statement(
+            startEpochDay = start, leftEpochDay = 0L, fallbackMonthlyMinor = 5_000L,
+            rates = listOf(SalaryCalculator.RatePoint(start, 5_000L)),
+            payments = emptyList(), todayEpochDay = today
+        )
+        assertEquals(listOf("2026-08", "2026-09", "2026-10", "2026-11", "2026-12"), rows.map { it.monthKey })
+        assertEquals(25_000L, SalaryCalculator.totalOwed(rows))
+        assertEquals("2026-08", SalaryCalculator.oldestUnpaid(rows)?.monthKey)
+    }
+
+    @Test
+    fun salaryOwedPartPaymentsAndRateChange() {
+        val start = LocalDate.of(2026, 8, 1).toEpochDay()
+        val today = LocalDate.of(2026, 12, 31).toEpochDay()
+        val rates = listOf(
+            SalaryCalculator.RatePoint(start, 5_000L),
+            SalaryCalculator.RatePoint(LocalDate.of(2026, 11, 1).toEpochDay(), 8_000L)
+        )
+        val rows = SalaryCalculator.statement(
+            startEpochDay = start, leftEpochDay = 0L, fallbackMonthlyMinor = 8_000L,
+            rates = rates,
+            payments = listOf("2026-08" to 3_000L), // part payment
+            todayEpochDay = today
+        )
+        // Old months keep the old $50 rate; Nov/Dec use the new $80 rate.
+        assertEquals(5_000L, rows[0].rateMinor)
+        assertEquals(2_000L, rows[0].owedMinor)
+        assertEquals(5_000L, rows[2].rateMinor) // Oct still old rate
+        assertEquals(8_000L, rows[3].rateMinor) // Nov new rate
+        assertEquals(2_000L + 5_000L + 5_000L + 8_000L + 8_000L, SalaryCalculator.totalOwed(rows))
+    }
+
+    @Test
+    fun salaryOwedStopsAtLeavingDateAndNotYetDue() {
+        val start = LocalDate.of(2026, 8, 1).toEpochDay()
+        val left = LocalDate.of(2026, 10, 15).toEpochDay()
+        val today = LocalDate.of(2026, 12, 31).toEpochDay()
+        val rows = SalaryCalculator.statement(
+            startEpochDay = start, leftEpochDay = left, fallbackMonthlyMinor = 5_000L,
+            rates = emptyList(), payments = emptyList(), todayEpochDay = today
+        )
+        assertEquals(listOf("2026-08", "2026-09", "2026-10"), rows.map { it.monthKey })
+        // Current month is not due until its last day.
+        val midDec = LocalDate.of(2026, 12, 15).toEpochDay()
+        val rows2 = SalaryCalculator.statement(
+            startEpochDay = start, leftEpochDay = 0L, fallbackMonthlyMinor = 5_000L,
+            rates = emptyList(), payments = emptyList(), todayEpochDay = midDec
+        )
+        assertEquals(listOf("2026-08", "2026-09", "2026-10", "2026-11"), rows2.map { it.monthKey })
     }
 }

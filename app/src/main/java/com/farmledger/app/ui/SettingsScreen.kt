@@ -343,9 +343,9 @@ fun SettingsScreen(
                                 info = strings("backup_saved")
                             } catch (e: Exception) { error = e.message }
                         }
-                    }, modifier = Modifier.fillMaxWidth()) { Text("💾 " + strings("export_backup")) }
+                    }, modifier = Modifier.fillMaxWidth()) { Text(strings("export_backup")) }
                     OutlinedButton(onClick = { restoreLauncher.launch("*/*") }, modifier = Modifier.fillMaxWidth(), enabled = !restoreBusy) {
-                        Text("♻️ " + strings("restore_backup"))
+                        Text(strings("restore_backup"))
                     }
                     Text(strings("restore_done"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -372,7 +372,7 @@ fun SettingsScreen(
         item {
             Spacer(Modifier.height(16.dp))
             OutlinedButton(onClick = { confirmErase = true }, modifier = Modifier.fillMaxWidth()) {
-                Text("🗑️ " + strings("erase_data"))
+                Text(strings("erase_data"))
             }
             Spacer(Modifier.height(8.dp))
             Text("FarmLedger v1.0.0 · Works fully offline · SQLite local database", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

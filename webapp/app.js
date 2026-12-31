@@ -70,6 +70,15 @@
       monthly_salary: "Monthly salary", start_date: "Start date", pay_salary: "Pay salary", record_salary: "Record salary payment",
       payment_month: "Month being paid (YYYY-MM)", paid_this_month: "Paid this month", not_paid_yet: "Not paid yet",
       monthly_payroll: "Monthly payroll (active workers)", salary_history: "Salary payments", left_s: "Left", active_w: "Active",
+      salary_owed: "Salary owed", total_owed: "Total owed", unpaid_months: "Unpaid months",
+      no_salary_owed: "No salary owed", all_paid_due: "All due salary paid",
+      leaving_date: "Leaving date (blank if still working)",
+      salary_rate_note: "Changing the monthly salary applies from now on; earlier unpaid months keep their old rate.",
+      paid_amt: "Paid", owed_amt: "Owed", due_monthly_salary: "Due monthly salary", key_figures: "Key figures",
+      tx_capital_in: "Capital paid in", tx_additional_investment: "Additional investment",
+      tx_livestock_purchase: "Livestock purchase", tx_operating_expense: "Operating expense",
+      tx_income_cash: "Income received", tx_loan_received: "Loan received",
+      tx_loan_repayment: "Loan repayment", tx_owner_withdrawal: "Owner withdrawal",
       nav_home: "Home", nav_money: "Money", nav_herd: "Herd", nav_farm: "Farm", nav_more: "More", back: "Back",
       available_cash_l: "Available cash", operating_profit_l: "Operating profit / (loss)", more_subtitle: "Reports, workers and settings"
     },
@@ -137,6 +146,15 @@
       monthly_salary: "Mushaharka billaha", start_date: "Taariikhda bilowga", pay_salary: "Bixi mushaharka", record_salary: "Diiwaan geli bixinta mushaharka",
       payment_month: "Bisha la bixinayo (YYYY-MM)", paid_this_month: "La bixiyay bishan", not_paid_yet: "Lama bixinin weli",
       monthly_payroll: "Wadarta mushaharka billaha (shaqaale firfircoon)", salary_history: "Bixinta mushaharka", left_s: "Baxay", active_w: "Firfircoon",
+      salary_owed: "Mushahar lagu leeyahay", total_owed: "Wadarta lagu leeyahay", unpaid_months: "Bilaha aan la bixin",
+      no_salary_owed: "Mushahar lama leh", all_paid_due: "Mushaharka la gaadhay oo dhan waa la bixiyay",
+      leaving_date: "Taariikhda bixitaanka (madhan haddii weli shaqeynayo)",
+      salary_rate_note: "Badalka mushaharka billaha wuxuu dhaqan galayaa laga bilaabo hadda; bilaha hore ee aan la bixin waxay ilaalinayaan qiimihii hore.",
+      paid_amt: "La bixiyay", owed_amt: "Lagu leeyahay", due_monthly_salary: "Mushaharka la gaadhay", key_figures: "Tirooyinka muhiimka ah",
+      tx_capital_in: "Raasamaalka la geliyay", tx_additional_investment: "Maal-gashi dheeraad ah",
+      tx_livestock_purchase: "Iibsashada xoolaha", tx_operating_expense: "Kharash hawlgal",
+      tx_income_cash: "Dakhliga la helay", tx_loan_received: "Amaah la helay",
+      tx_loan_repayment: "Bixinta amaahda", tx_owner_withdrawal: "Lacag la baxday (milkiilaha)",
       nav_home: "Home", nav_money: "Lacagta", nav_herd: "Xoolaha", nav_farm: "Beeraha", nav_more: "Kale", back: "Dib",
       available_cash_l: "Lacagta la heli karo", operating_profit_l: "Faa'iido / khasaare", more_subtitle: "Warrabino, shaqaale iyo dejin"
     }
@@ -172,6 +190,7 @@
     el.textContent = msg; el.classList.remove("hidden");
     clearTimeout(el._t); el._t = setTimeout(function () { el.classList.add("hidden"); }, 3200);
   }
+  function p0() { return state.profile; }
   function period() {
     if (ui.preset === "custom") {
       var f = ui.from || C.todayISO(), to = ui.to || C.todayISO();
@@ -239,6 +258,10 @@
     var s = String(sp || "").toLowerCase();
     return s === "cattle" ? "🐄" : s === "camel" ? "🐪" : s === "goat" ? "🐐" : s === "sheep" ? "🐑" : s === "chicken" ? "🐔" : "🐾";
   }
+  function txLabel(type) {
+    var map = { CAPITAL_IN: t("tx_capital_in"), ADDITIONAL_INVESTMENT: t("tx_additional_investment"), LIVESTOCK_PURCHASE: t("tx_livestock_purchase"), OPERATING_EXPENSE: t("tx_operating_expense"), INCOME_CASH: t("tx_income_cash"), LOAN_RECEIVED: t("tx_loan_received"), LOAN_REPAYMENT: t("tx_loan_repayment"), OWNER_WITHDRAWAL: t("tx_owner_withdrawal") };
+    return map[type] || type;
+  }
   function moveLabel(type) {
     var map = { PURCHASE: t("purchase"), BIRTH: t("birth"), DEATH: t("death"), SALE: t("sale"), RECEIVED: t("received_m"), GIVEN_AWAY: t("given_away"), TRANSFER_IN: t("transfer_in"), TRANSFER_OUT: t("transfer_out") };
     return map[type] || type;
@@ -282,18 +305,10 @@
       '<div class="hero-sub">' + esc(t("opening_balance") + ": " + fmt(p.openingCashMinor)) + '</div>' +
       '<div class="hero-profit ' + (s.operatingProfitMinor >= 0 ? "" : "hero-neg") + '">' + esc(t("operating_profit_l") + ": " + fmt(s.operatingProfitMinor)) + "</div></div>";
     h += '<div class="stats">' +
-      stat(t("total_capital"), fmt(s.capitalContributedMinor)) +
-      stat(t("total_additional_inv"), fmt(s.additionalInvestmentsMinor)) +
       stat(t("total_income"), fmt(s.operatingIncomeMinor), "pos") +
       stat(t("total_opex"), fmt(s.operatingExpensesMinor), "neg") +
-      stat(t("total_livestock_purchases"), fmt(s.livestockPurchasesMinor)) +
-      stat(t("total_asset_purchases"), fmt(s.assetPurchaseValueMinor)) +
-      stat(t("livestock_sales_t"), fmt(s.livestockSalesMinor)) +
-      stat(t("crop_sales_t"), fmt(s.cropSalesMinor)) +
-      stat(t("current_livestock"), String(s.livestockCount), "", speciesSub) +
-      stat(t("est_livestock_value"), fmt(s.estimatedLivestockValueMinor)) +
-      stat(t("est_asset_value"), fmt(s.estimatedAssetValueMinor)) +
-      stat(t("outstanding_loans"), fmt(s.loansOutstandingMinor), "", t("outstanding_receivables") + ": " + fmt(s.receivablesOutstandingMinor)) +
+      stat(t("total_capital"), fmt(s.capitalContributedMinor)) +
+      stat(t("current_livestock"), String(s.livestockCount), "", speciesSub + " · " + t("est_livestock_value") + ": " + fmt(s.estimatedLivestockValueMinor)) +
       "</div>";
     h += '<p class="note">' + t("money_note") + "</p>";
     h += '<h2 class="section">' + t("quick_actions") + "</h2><div class=\"btn-row\">" +
@@ -302,20 +317,14 @@
       '<button class="btn primary" onclick="App.quick(\'expenses\',\'expense\')">🧾 ' + t("record_expense") + "</button>" +
       '<button class="btn primary" onclick="App.quick(\'income\',\'income\')">💵 ' + t("record_income") + "</button>" +
       '<button class="btn" onclick="App.quick(\'livestock\',\'sale\')">🐄 ' + t("record_sale") + "</button></div>";
-    h += '<h2 class="section">' + t("income_expenses_chart") + "</h2><div class=\"card\">" +
-      '<div class="legend"><span class="pos">■ ' + t("total_income") + '</span><span class="neg">■ ' + t("total_opex") + '</span><span class="blue">■ ' + t("total_additional_inv") + "</span></div>" +
-      '<canvas id="chart" class="chart" width="920" height="340"></canvas></div>';
-    h += '<h2 class="section">' + t("breakdown") + " — " + t("total_opex") + '</h2><div class="card">' + breakdownHtml(s.expensesByCategory) + "</div>";
-    h += '<h2 class="section">' + t("breakdown") + " — " + t("total_income") + '</h2><div class="card">' + breakdownHtml(s.incomeByCategory) + "</div>";
     h += '<h2 class="section">' + t("recent_activity") + "</h2>";
     var recent = state.txs.slice().sort(function (a, b) { return b.date.localeCompare(a.date) || b.id - a.id; }).slice(0, 10);
     if (!recent.length) h += '<div class="empty">' + t("no_activity") + "</div>";
     recent.forEach(function (tx) {
-      h += '<div class="item"><div class="grow"><div class="title">' + esc(tx.description || tx.type) + '</div><div class="meta">' + esc(tx.type) + " · " + esc(tx.date) + "</div></div>" +
+      h += '<div class="item"><div class="grow"><div class="title">' + esc(tx.description || tx.type) + '</div><div class="meta">' + esc(txLabel(tx.type)) + " · " + esc(tx.date) + "</div></div>" +
         '<div class="amt">' + esc(fmt(tx.amountMinor)) + "</div></div>";
     });
     document.getElementById("app").innerHTML = h;
-    drawChart("chart", s.monthly);
   }
   function drawChart(id, months) {
     var cv = document.getElementById(id);
@@ -339,7 +348,13 @@
       bar(m.expenseMinor, bw + 2, "#C62828");
       bar(m.investmentMinor, (bw + 2) * 2, "#1565C0");
       ctx.fillStyle = "#5f6b5f"; ctx.font = "11px sans-serif";
-      if (shown.length <= 8) ctx.fillText(m.label.slice(2), x, H - 6);
+      if (shown.length <= 12) {
+        var monthsShort = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+        var parts = String(m.label).split("-");
+        var mn = monthsShort[Number(parts[1]) - 1] || m.label;
+        if (shown.length <= 6 && parts[0]) mn += " " + parts[0].slice(2);
+        ctx.fillText(mn, x, H - 6);
+      }
     });
     ctx.strokeStyle = "#c4d2bd"; ctx.beginPath(); ctx.moveTo(0, base); ctx.lineTo(W, base); ctx.stroke();
   }
@@ -655,8 +670,11 @@
     var payrollW = activeWorkersW.reduce(function (a, x) { return a + x.monthlySalaryMinor; }, 0);
     var paidIdsW = state.salaryPayments.filter(function (x) { return x.monthKey === curMonthW; }).map(function (x) { return x.workerId; });
     var presetWorkerW = state.workers.find(function (x) { return x.id === ui.payWorkerId; });
-    h += '<h2 class="section" id="workersSection">👥 ' + t("workers") + " (" + state.workers.length + ")</h2>";
-    h += '<div class="stats">' + stat(t("monthly_payroll"), fmt(payrollW)) +
+    h += '<h2 class="section" id="workersSection">' + t("workers") + " (" + state.workers.length + ")</h2>";
+    var totalOwedW = state.workers.reduce(function (a, x) { return a + C.salaryTotalOwed(state, x.id); }, 0);
+    var unpaidCountW = state.workers.reduce(function (a, x) { return a + C.salaryStatement(state, x.id).filter(function (r) { return r.owedMinor > 0; }).length; }, 0);
+    h += '<div class="stats">' + stat(t("total_owed"), fmt(totalOwedW), totalOwedW > 0 ? "neg" : "pos", t("unpaid_months") + ": " + unpaidCountW) +
+      stat(t("monthly_payroll"), fmt(payrollW)) +
       stat(t("paid_this_month"), activeWorkersW.filter(function (x) { return paidIdsW.indexOf(x.id) >= 0; }).length + " / " + activeWorkersW.length) + "</div>";
     h += '<details class="form-panel"' + formOpen("worker") + '><summary>👥 ' + (editingWorkerW ? t("edit") : t("add_worker")) + "</summary>" +
       '<form onsubmit="return App.saveWorker(event)"><div class="form-grid">' +
@@ -666,25 +684,42 @@
       moneyFld("salary", t("monthly_salary"), editingWorkerW ? editingWorkerW.monthlySalaryMinor : 0) +
       fld("startDate", t("start_date"), editingWorkerW ? editingWorkerW.startDate : C.todayISO(), "date") +
       selFld("status", t("status"), [["ACTIVE", t("active_w")], ["LEFT", t("left_s")]], editingWorkerW ? editingWorkerW.status : "ACTIVE") +
-      "</div>" + fld("notes", t("notes"), editingWorkerW ? editingWorkerW.notes : "") +
+      fld("leftDate", t("leaving_date"), editingWorkerW ? (editingWorkerW.leftDate || "") : "", "date") +
+      "</div>" + (editingWorkerW ? '<p class="note">' + t("salary_rate_note") + "</p>" : "") + fld("notes", t("notes"), editingWorkerW ? editingWorkerW.notes : "") +
       '<div class="btn-row"><button class="btn primary" type="submit">' + t("save") + "</button></div></form></details>";
     h += '<details class="form-panel"' + formOpen("salary") + '><summary>💵 ' + t("record_salary") + "</summary>" +
       '<form onsubmit="return App.saveSalary(event)"><div class="form-grid">' +
       selFld("workerId", t("workers"), activeWorkersW.map(function (x) { return [x.id, x.name]; }), editingSalaryW ? editingSalaryW.workerId : (presetWorkerW ? presetWorkerW.id : 0)) +
-      fld("monthKey", t("payment_month"), editingSalaryW ? editingSalaryW.monthKey : curMonthW) +
-      moneyFld("amount", t("amount"), editingSalaryW ? editingSalaryW.amountMinor : (presetWorkerW ? presetWorkerW.monthlySalaryMinor : 0)) +
+      fld("monthKey", t("payment_month"), editingSalaryW ? editingSalaryW.monthKey : (ui.payMonth || curMonthW)) +
+      moneyFld("amount", t("amount"), editingSalaryW ? editingSalaryW.amountMinor : (ui.payAmountMinor ? ui.payAmountMinor : (presetWorkerW ? presetWorkerW.monthlySalaryMinor : 0))) +
       fld("date", t("date"), editingSalaryW ? editingSalaryW.date : C.todayISO(), "date") +
       selFld("paymentMethod", t("payment_method"), METHODS, editingSalaryW ? editingSalaryW.paymentMethod : "Cash") +
       "</div>" + fld("notes", t("notes"), editingSalaryW ? editingSalaryW.notes : "") +
       '<div class="btn-row"><button class="btn primary" type="submit">' + t("save") + "</button></div></form></details>";
     if (!state.workers.length) h += '<div class="empty">' + t("no_records") + "</div>";
     state.workers.forEach(function (w) {
-      var isPaidW = paidIdsW.indexOf(w.id) >= 0;
-      h += '<div class="item"><div class="grow"><div class="title">' + esc(w.name) + '</div><div class="meta">' +
-        esc([w.role, w.phone].filter(Boolean).join(" · ")) + "<br>" + t("monthly_salary") + ": " + esc(fmt(w.monthlySalaryMinor)) +
-        (w.status === "ACTIVE" ? ' · <span class="' + (isPaidW ? "pos" : "warn") + '" style="font-weight:700">' + (isPaidW ? "✓ " + t("paid_this_month") : t("not_paid_yet")) + "</span>" : " · " + t("left_s")) +
-        '</div><div class="btn-row no-print">' +
-        (w.status === "ACTIVE" && !isPaidW ? '<button class="btn primary" onclick="App.openPayWorker(' + w.id + ')">💵 ' + t("pay_salary") + "</button>" : "") +
+      var stmtW = C.salaryStatement(state, w.id);
+      var owedW = stmtW.reduce(function (a, r) { return a + r.owedMinor; }, 0);
+      var metaW = esc([w.role, w.phone].filter(Boolean).join(" · ")) + "<br>" + t("monthly_salary") + ": " + esc(fmt(w.monthlySalaryMinor)) +
+        (w.startDate ? "<br>" + t("start_date") + ": " + esc(w.startDate) : "") +
+        (w.leftDate ? "<br>" + t("leaving_date") + ": " + esc(w.leftDate) : "") +
+        (w.status === "LEFT" ? " · " + t("left_s") : "");
+      var owedHtmlW = "";
+      if (owedW > 0) {
+        owedHtmlW = '<div class="meta" style="margin-top:6px"><span class="neg" style="font-weight:800">' + t("salary_owed") + ": " + esc(fmt(owedW)) + "</span>";
+        stmtW.filter(function (r) { return r.owedMinor > 0; }).forEach(function (r) {
+          owedHtmlW += "<br>" + esc(r.monthKey) + " · " + t("due_monthly_salary") + " " + esc(fmt(r.rateMinor)) +
+            (r.paidMinor > 0 ? " · " + t("paid_amt") + " " + esc(fmt(r.paidMinor)) : "") +
+            ' · <span class="neg" style="font-weight:700">-' + esc(fmt(r.owedMinor)) + "</span>";
+        });
+        owedHtmlW += "</div>";
+      } else if (stmtW.length) {
+        owedHtmlW = '<div class="meta" style="margin-top:6px"><span class="pos" style="font-weight:700">✓ ' + t("all_paid_due") + "</span></div>";
+      } else {
+        owedHtmlW = '<div class="meta" style="margin-top:6px">' + t("no_salary_owed") + "</div>";
+      }
+      h += '<div class="item"><div class="grow"><div class="title">' + esc(w.name) + '</div><div class="meta">' + metaW + "</div>" + owedHtmlW + '<div class="btn-row no-print">' +
+        ((w.status === "ACTIVE" || owedW > 0) ? '<button class="btn primary" onclick="App.openPayWorker(' + w.id + ')">' + t("pay_salary") + "</button>" : "") +
         "</div></div>" +
         '<button class="icon-btn" onclick="App.editRecord(\'worker\',' + w.id + ')">✏️</button>' +
         '<button class="icon-btn" onclick="App.deleteRecord(\'worker\',' + w.id + ')">🗑️</button></div>';
@@ -790,9 +825,9 @@
 
   function renderMore() {
     var h = "<h1>" + esc(t("nav_more")) + '</h1><p class="sub">' + esc(t("more_subtitle")) + "</p>";
-    h += '<div class="more-card" onclick="App.goto(\'reports\')"><div class="more-icon">📊</div><div class="grow"><div class="title">' + esc(t("reports_title")) + '</div><div class="meta">' + esc(t("select_report")) + '</div></div><div class="more-arrow">›</div></div>';
-    h += '<div class="more-card" onclick="App.gotoWorkers()"><div class="more-icon">👥</div><div class="grow"><div class="title">' + esc(t("workers")) + '</div><div class="meta">' + esc(t("record_salary")) + '</div></div><div class="more-arrow">›</div></div>';
-    h += '<div class="more-card" onclick="App.goto(\'settings\')"><div class="more-icon">⚙️</div><div class="grow"><div class="title">' + esc(t("settings")) + '</div><div class="meta">' + esc(t("more_subtitle")) + '</div></div><div class="more-arrow">›</div></div>';
+    h += '<div class="more-card" onclick="App.goto(\'reports\')"><div class="more-icon">' + NAV_ICONS.reports + '</div><div class="grow"><div class="title">' + esc(t("reports_title")) + '</div><div class="meta">' + esc(t("select_report")) + '</div></div><div class="more-arrow">›</div></div>';
+    h += '<div class="more-card" onclick="App.gotoWorkers()"><div class="more-icon">' + NAV_ICONS.person + '</div><div class="grow"><div class="title">' + esc(t("workers")) + '</div><div class="meta">' + esc(t("record_salary")) + '</div></div><div class="more-arrow">›</div></div>';
+    h += '<div class="more-card" onclick="App.goto(\'settings\')"><div class="more-icon">' + NAV_ICONS.settings + '</div><div class="grow"><div class="title">' + esc(t("settings")) + '</div><div class="meta">' + esc(t("more_subtitle")) + '</div></div><div class="more-arrow">›</div></div>';
     document.getElementById("app").innerHTML = h;
   }
 
@@ -911,8 +946,27 @@
     return { title: "13. Outstanding debts & payments report", headers: ["Type", "Party", "Date", "Principal/Total", "Paid/Received", "Outstanding (" + cur() + ")"], rows: rows13, total: "LOANS OUTSTANDING: " + fmt(s.loansOutstandingMinor) + " | RECEIVABLES: " + fmt(s.receivablesOutstandingMinor) };
   }
   function renderReports() {
+    var range = period();
     var report = buildReport(ui.report);
-    var h = backToMoreHtml(t("reports_title")) + '<p class="sub">' + t("select_report") + "</p>";
+    var sumR = C.summarize(state, range[0], range[1]);
+    var h = backToMoreHtml(t("reports_title"));
+    h += '<h2 class="section">' + t("key_figures") + "</h2>";
+    h += '<div class="stats">' +
+      stat(t("total_additional_inv"), fmt(sumR.additionalInvestmentsMinor)) +
+      stat(t("total_livestock_purchases"), fmt(sumR.livestockPurchasesMinor)) +
+      stat(t("total_asset_purchases"), fmt(sumR.assetPurchaseValueMinor), "", t("est_asset_value") + ": " + fmt(sumR.estimatedAssetValueMinor)) +
+      stat(t("est_livestock_value"), fmt(sumR.estimatedLivestockValueMinor), "", t("opening_balance") + ": " + fmt(p0().openingCashMinor)) +
+      stat(t("livestock_sales_t"), fmt(sumR.livestockSalesMinor)) +
+      stat(t("crop_sales_t"), fmt(sumR.cropSalesMinor)) +
+      stat(t("outstanding_loans"), fmt(sumR.loansOutstandingMinor), "", t("outstanding_receivables") + ": " + fmt(sumR.receivablesOutstandingMinor)) +
+      stat(t("total_capital"), fmt(sumR.capitalContributedMinor)) +
+      "</div>";
+    h += '<h2 class="section">' + t("income_expenses_chart") + '</h2><div class="card">' +
+      '<div class="legend"><span class="pos">■ ' + t("total_income") + '</span><span class="neg">■ ' + t("total_opex") + '</span><span class="blue">■ ' + t("total_additional_inv") + "</span></div>" +
+      '<canvas id="chart" class="chart" width="920" height="340"></canvas></div>';
+    h += '<h2 class="section">' + t("breakdown") + " — " + t("total_opex") + '</h2><div class="card">' + breakdownHtml(sumR.expensesByCategory) + "</div>";
+    h += '<h2 class="section">' + t("breakdown") + " — " + t("total_income") + '</h2><div class="card">' + breakdownHtml(sumR.incomeByCategory) + "</div>";
+    h += '<p class="sub">' + t("select_report") + "</p>";
     h += '<label>' + t("reports_title") + '</label><select onchange="App.setReport(this.value)">';
     REPORTS.forEach(function (r) { h += '<option value="' + r[0] + '"' + (ui.report === r[0] ? " selected" : "") + ">" + esc(r[1]) + "</option>"; });
     h += "</select>";
@@ -932,6 +986,7 @@
       h += "</tbody></table></div>";
     }
     document.getElementById("app").innerHTML = h;
+    drawChart("chart", sumR.monthly);
   }
 
   // ---------------- Settings ----------------
@@ -1353,7 +1408,7 @@
       var ok = tryRun(function () {
         var salary = C.parseToMinor(gv(f, "salary"));
         if (salary === null) throw new Error(t("monthly_salary") + " > 0");
-        var data = { name: gv(f, "name"), role: gv(f, "role"), phone: gv(f, "phone"), monthlySalaryMinor: salary, startDate: gv(f, "startDate"), status: gv(f, "status"), notes: gv(f, "notes") };
+        var data = { name: gv(f, "name"), role: gv(f, "role"), phone: gv(f, "phone"), monthlySalaryMinor: salary, startDate: gv(f, "startDate"), status: gv(f, "status"), notes: gv(f, "notes"), leftDate: gv(f, "leftDate") };
         if (editing) C.updateWorker(state, editing, data);
         else C.addWorker(state, data);
       });
@@ -1361,7 +1416,13 @@
       return false;
     },
     openPayWorker: function (id) {
-      ui.payWorkerId = id; ui.editing.salary = null; ui.openForm = "salary"; ui.section = "crops"; render();
+      ui.payWorkerId = id; ui.editing.salary = null; ui.openForm = "salary"; ui.section = "crops";
+      var stmt = C.salaryStatement(state, id);
+      var oldest = null;
+      stmt.forEach(function (r) { if (!oldest && r.owedMinor > 0) oldest = r; });
+      ui.payMonth = oldest ? oldest.monthKey : C.todayISO().slice(0, 7);
+      ui.payAmountMinor = oldest ? oldest.owedMinor : 0;
+      render();
       window.scrollTo({ top: 0, behavior: "smooth" });
     },
     saveSalary: function (ev) {
@@ -1512,6 +1573,16 @@
     return "h" + h1.toString(16) + h2.toString(16);
   }
 
+  var NAV_ICONS = {
+    home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/></svg>',
+    money: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="3.2"/></svg>',
+    herd: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="8" r="1.8"/><circle cx="12" cy="6" r="1.8"/><circle cx="17" cy="8" r="1.8"/><path d="M12 11c3 0 5.5 2.4 5.5 5 0 1.8-1.5 3-3.2 3-1 0-1.5-.4-2.3-.4s-1.3.4-2.3.4C8 19 6.5 17.8 6.5 16c0-2.6 2.5-5 5.5-5z"/></svg>',
+    farm: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21v-8"/><path d="M12 13C12 9.5 9 6.5 4 6.5c0 5 3 7.5 8 6.5z"/><path d="M12 10c0-4 3-6.5 8-6.5 0 5-3 7.5-8 6.5z"/></svg>',
+    more: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>',
+    reports: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 20v-9M12 20V5M19 20v-6"/></svg>',
+    person: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="3.6"/><path d="M4.5 20c1-3.8 4-5.5 7.5-5.5s6.5 1.7 7.5 5.5"/></svg>',
+    settings: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3.5M12 18v3.5M2.5 12H6M18 12h3.5M5.2 5.2l2.5 2.5M16.3 16.3l2.5 2.5M18.8 5.2l-2.5 2.5M7.7 16.3l-2.5 2.5"/></svg>'
+  };
   function navGroup() {
     if (ui.section === "dashboard") return "home";
     if (ui.section === "investments" || ui.section === "expenses" || ui.section === "income") return "money";
@@ -1521,7 +1592,7 @@
   }
   function renderTabs() {
     var tabs = document.getElementById("tabs");
-    var items = [["home", "⌂", t("nav_home")], ["money", "💵", t("nav_money")], ["herd", "🐐", t("nav_herd")], ["farm", "🌱", t("nav_farm")], ["more", "☰", t("nav_more")]];
+    var items = [["home", NAV_ICONS.home, t("nav_home")], ["money", NAV_ICONS.money, t("nav_money")], ["herd", NAV_ICONS.herd, t("nav_herd")], ["farm", NAV_ICONS.farm, t("nav_farm")], ["more", NAV_ICONS.more, t("nav_more")]];
     var active = navGroup();
     tabs.innerHTML = items.map(function (s) {
       return '<button class="tab' + (active === s[0] ? " active" : "") + '" onclick="App.goto(\'' + s[0] + '\')"><span class="tab-icon">' + s[1] + '</span><span>' + esc(s[2]) + "</span></button>";

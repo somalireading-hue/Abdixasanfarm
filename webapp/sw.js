@@ -1,6 +1,6 @@
 /* FarmLedger offline cache: app shell is cached so the web version keeps
  * working with no connection after the first visit. */
-const CACHE = "farmledger-v2";
+const CACHE = "farmledger-v3";
 const ASSETS = ["./", "./index.html", "./style.css", "./calc.js", "./app.js", "./manifest.webmanifest", "./icon.svg"];
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));

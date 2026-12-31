@@ -20,8 +20,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -45,9 +48,13 @@ import com.farmledger.app.data.SalaryPaymentEntity
 import com.farmledger.app.data.WorkerEntity
 import com.farmledger.app.domain.Dates
 import com.farmledger.app.domain.Money
+import com.farmledger.app.domain.SalaryCalculator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 @Composable
 fun WorkersScreen(
@@ -64,15 +71,17 @@ fun WorkersScreen(
     var editingWorker by remember { mutableStateOf<WorkerEntity?>(null) }
     var showPayForm by remember { mutableStateOf(false) }
     var payWorkerId by remember { mutableStateOf(0L) }
+    var payPresetMonth by remember { mutableStateOf<String?>(null) }
+    var payPresetAmount by remember { mutableStateOf<Long?>(null) }
     var editingPayment by remember { mutableStateOf<SalaryPaymentEntity?>(null) }
-    var expandedWorkerId by remember { mutableStateOf(0L) }
-    var deleteWorker by remember { mutableStateOf<WorkerEntity?>(null) }
+    var deleteWorkerTarget by remember { mutableStateOf<WorkerEntity?>(null) }
     var deletePayment by remember { mutableStateOf<SalaryPaymentEntity?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(openFormRequest) {
         if (openFormRequest) {
             editingPayment = null
+            showWorkerForm = false
             showPayForm = true
             onFormConsumed()
         }
@@ -84,12 +93,56 @@ fun WorkersScreen(
     val profile = data.profile
     val workers = data.workers
     val activeWorkers = workers.filter { it.status == "ACTIVE" }
-    val currentMonth = Dates.monthKey(Dates.todayEpochDay())
+    val todayDay = Dates.todayEpochDay()
+    val currentMonth = Dates.monthKey(todayDay)
     val payroll = activeWorkers.sumOf { it.monthlySalaryMinor }
-    val paidThisMonth = data.salaryPayments.filter { it.monthKey == currentMonth }
-    val paidWorkerIds = paidThisMonth.map { it.workerId }.toSet()
+    val paidThisMonthList = data.salaryPayments.filter { it.monthKey == currentMonth }
+    val paidWorkerIds = paidThisMonthList.map { it.workerId }.toSet()
     val paidCount = activeWorkers.count { it.id in paidWorkerIds }
-    val paidTotalThisMonth = paidThisMonth.sumOf { it.amountMinor }
+    val paidTotalThisMonth = paidThisMonthList.sumOf { it.amountMinor }
+
+    fun statementFor(w: WorkerEntity): List<SalaryCalculator.MonthOwed> =
+        SalaryCalculator.statement(
+            startEpochDay = w.startEpochDay,
+            leftEpochDay = w.leftEpochDay,
+            fallbackMonthlyMinor = w.monthlySalaryMinor,
+            rates = data.salaryRates.filter { it.workerId == w.id }
+                .map { SalaryCalculator.RatePoint(it.effectiveEpochDay, it.amountMinor) },
+            payments = data.salaryPayments.filter { it.workerId == w.id }.map { it.monthKey to it.amountMinor },
+            todayEpochDay = todayDay
+        )
+
+    val statements: Map<Long, List<SalaryCalculator.MonthOwed>> = workers.associate { it.id to statementFor(it) }
+    val totalOwedAll = statements.values.sumOf { SalaryCalculator.totalOwed(it) }
+    val unpaidMonthsCount = statements.values.sumOf { rows -> rows.count { it.owedMinor > 0L } }
+
+    /** Oldest unpaid month + amount still owed for it (or the next due month). */
+    fun presetFor(w: WorkerEntity): Pair<String, Long> {
+        val rows = statements[w.id].orEmpty()
+        val oldest = SalaryCalculator.oldestUnpaid(rows)
+        if (oldest != null) return oldest.monthKey to oldest.owedMinor
+        val cur = SalaryCalculator.monthKeyOf(todayDay)
+        val month = if (rows.lastOrNull()?.monthKey == cur) {
+            YearMonth.parse(cur, DateTimeFormatter.ofPattern("yyyy-MM", Locale.US)).plusMonths(1)
+                .format(DateTimeFormatter.ofPattern("yyyy-MM", Locale.US))
+        } else cur
+        val rates = data.salaryRates.filter { it.workerId == w.id }
+            .map { SalaryCalculator.RatePoint(it.effectiveEpochDay, it.amountMinor) }
+        return month to SalaryCalculator.rateForMonth(month, rates, w.monthlySalaryMinor)
+    }
+
+    fun openPayFor(w: WorkerEntity?) {
+        editingPayment = null
+        showWorkerForm = false
+        payWorkerId = w?.id ?: 0L
+        if (w != null) {
+            val (m, amt) = presetFor(w)
+            payPresetMonth = m; payPresetAmount = amt
+        } else {
+            payPresetMonth = null; payPresetAmount = null
+        }
+        showPayForm = true
+    }
 
     fun initials(name: String): String =
         name.trim().split(Regex("\\s+")).take(2).joinToString("") { it.firstOrNull()?.uppercase() ?: "" }.ifBlank { "?" }
@@ -99,12 +152,25 @@ fun WorkersScreen(
             Spacer(Modifier.height(8.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(strings("workers"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold)
-                Button(onClick = { editingWorker = null; showWorkerForm = true }) {
+                Button(onClick = {
+                    editingWorker = null; showPayForm = false; showWorkerForm = true
+                }) {
                     Icon(Icons.Filled.Add, contentDescription = null); Text(strings("add_worker"))
                 }
             }
             ErrorBanner(error)
             Spacer(Modifier.height(10.dp))
+            // Total salary owed across all workers (due months minus payments).
+            // This is informational only: it is not a transaction and has not
+            // reduced cash — cash only moves when a payment is recorded.
+            StatCard(
+                strings("total_owed"),
+                moneyText(totalOwedAll, profile),
+                Modifier.fillMaxWidth(),
+                accent = if (totalOwedAll > 0L) Color(0xFFC62828) else Color(0xFF1F6B3A),
+                sub = "${strings("unpaid_months")}: $unpaidMonthsCount"
+            )
+            Spacer(Modifier.height(12.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 StatCard(strings("monthly_payroll"), moneyText(payroll, profile), Modifier.weight(1f))
                 StatCard(
@@ -115,118 +181,139 @@ fun WorkersScreen(
                 )
             }
             Spacer(Modifier.height(8.dp))
-            OutlinedButton(onClick = { editingPayment = null; payWorkerId = 0L; showPayForm = true }, modifier = Modifier.fillMaxWidth()) {
-                Text("💵 ${strings("record_salary")}")
+            OutlinedButton(onClick = { openPayFor(activeWorkers.firstOrNull { SalaryCalculator.totalOwed(statements[it.id].orEmpty()) > 0L } ?: activeWorkers.firstOrNull()) }, modifier = Modifier.fillMaxWidth()) {
+                Text(strings("record_salary"))
             }
             Spacer(Modifier.height(6.dp))
-        }
-        if (showWorkerForm) {
-            item {
-                WorkerForm(repo, strings, editingWorker,
-                    onCancel = { showWorkerForm = false; editingWorker = null },
-                    onSaved = { showWorkerForm = false; editingWorker = null; error = null; onChanged() },
-                    onError = { error = it })
-            }
-        }
-        if (showPayForm) {
-            item {
-                SalaryPaymentForm(
-                    repo = repo, strings = strings,
-                    workers = activeWorkers.ifEmpty { workers },
-                    presetWorkerId = payWorkerId,
-                    editing = editingPayment,
-                    onCancel = { showPayForm = false; editingPayment = null; payWorkerId = 0L },
-                    onSaved = { showPayForm = false; editingPayment = null; payWorkerId = 0L; error = null; onChanged() },
-                    onError = { error = it }
-                )
-            }
         }
         item { SectionTitle("${strings("workers")} (${workers.size})") }
         if (workers.isEmpty()) item { EmptyState(strings("no_records")) }
         items(workers) { w ->
-            val isPaid = w.id in paidWorkerIds
-            val wPayments = data.salaryPayments.filter { it.workerId == w.id }
-            val wTotal = wPayments.sumOf { it.amountMinor }
-            Card(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp).clickable {
-                    expandedWorkerId = if (expandedWorkerId == w.id) 0L else w.id
-                }
-            ) {
-                Column(modifier = Modifier.padding(14.dp)) {
+            val rows = statements[w.id].orEmpty()
+            val owed = SalaryCalculator.totalOwed(rows)
+            var menuOpen by remember(w.id) { mutableStateOf(false) }
+            Card(modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+                Column(modifier = Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
-                            modifier = Modifier.size(44.dp).clip(CircleShape)
-                                .background(Color(0xFFDCE9DC)),
+                            modifier = Modifier.size(46.dp).clip(CircleShape).background(Color(0xFFDCE9DC)),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(initials(w.name), fontWeight = FontWeight.ExtraBold, color = Color(0xFF1F6B3A))
                         }
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(w.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyLarge)
+                            Text(w.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
                             Text(
-                                listOf(w.role, w.phone).filter { it.isNotBlank() }.joinToString(" · ") +
-                                    if (w.status != "ACTIVE") " · ${strings("left_s")}" else "",
+                                listOf(w.role, w.phone).filter { it.isNotBlank() }.joinToString(" · "),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Text(
-                                "${strings("monthly_salary")}: ${moneyText(w.monthlySalaryMinor, profile)}",
-                                style = MaterialTheme.typography.bodySmall
-                            )
                         }
-                        if (w.status == "ACTIVE") {
+                        if (w.status != "ACTIVE") {
                             Text(
-                                if (isPaid) "✓ ${strings("paid_this_month")}" else strings("not_paid_yet"),
-                                color = if (isPaid) Color(0xFF1F6B3A) else Color(0xFFEF6C00),
+                                strings("left_s"),
+                                color = Color(0xFFEF6C00),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold
                             )
+                            Spacer(Modifier.width(4.dp))
                         }
-                        IconButton(onClick = { editingWorker = w; showWorkerForm = true }) {
-                            Icon(Icons.Filled.Edit, contentDescription = strings("edit"))
-                        }
-                        IconButton(onClick = { deleteWorker = w }) {
-                            Icon(Icons.Filled.Delete, contentDescription = strings("delete"))
+                        Box {
+                            IconButton(onClick = { menuOpen = true }) {
+                                Icon(Icons.Filled.MoreVert, contentDescription = strings("edit"))
+                            }
+                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                DropdownMenuItem(
+                                    text = { Text(strings("edit")) },
+                                    leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
+                                    onClick = {
+                                        menuOpen = false
+                                        editingWorker = w; showPayForm = false; showWorkerForm = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(strings("delete"), color = MaterialTheme.colorScheme.error) },
+                                    onClick = {
+                                        menuOpen = false
+                                        deleteWorkerTarget = w
+                                    }
+                                )
+                            }
                         }
                     }
                     Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (w.status == "ACTIVE" && !isPaid) {
-                            Button(onClick = {
-                                editingPayment = null; payWorkerId = w.id; showPayForm = true
-                            }) { Text("💵 ${strings("pay_salary")}") }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("${strings("monthly_salary")}: ${moneyText(w.monthlySalaryMinor, profile)}", style = MaterialTheme.typography.bodyMedium)
+                        if (w.startEpochDay > 0L) {
+                            Text(
+                                "${strings("start_date")}: ${Dates.format(w.startEpochDay)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
+                    }
+                    if (w.leftEpochDay > 0L) {
                         Text(
-                            "${strings("salary_history")}: ${wPayments.size} · ${moneyText(wTotal, profile)}",
+                            "${strings("leaving_date")}: ${Dates.format(w.leftEpochDay)}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    if (expandedWorkerId == w.id) {
-                        Spacer(Modifier.height(10.dp))
-                        if (wPayments.isEmpty()) {
-                            Text(strings("no_records"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        } else {
-                            wPayments.forEach { pay ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(pay.monthKey, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
-                                        Text("${Dates.format(pay.epochDay)} · ${pay.paymentMethod}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    Text(moneyText(pay.amountMinor, profile), fontWeight = FontWeight.Bold)
-                                    IconButton(onClick = { editingPayment = pay; payWorkerId = w.id; showPayForm = true }) {
-                                        Icon(Icons.Filled.Edit, contentDescription = strings("edit"))
-                                    }
-                                    IconButton(onClick = { deletePayment = pay }) {
-                                        Icon(Icons.Filled.Delete, contentDescription = strings("delete"))
-                                    }
-                                }
+                    Spacer(Modifier.height(10.dp))
+                    // Amount owed (full width) + the unpaid due months.
+                    if (owed > 0L) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(strings("salary_owed"), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                moneyText(owed, profile),
+                                fontWeight = FontWeight.ExtraBold,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color(0xFFC62828)
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        rows.filter { it.owedMinor > 0L }.forEach { m ->
+                            Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(m.monthKey, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    "${strings("due_monthly_salary")} ${moneyText(m.rateMinor, profile)}" +
+                                        if (m.hasPayment) " · ${strings("paid_amt")} ${moneyText(m.paidMinor, profile)}" else "",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    "-${moneyText(m.owedMinor, profile)}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFC62828)
+                                )
                             }
                         }
+                    } else if (rows.isNotEmpty()) {
+                        Text(
+                            strings("all_paid_due"),
+                            color = Color(0xFF1F6B3A),
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    } else {
+                        Text(
+                            strings("no_salary_owed"),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (w.status == "ACTIVE" || owed > 0L) {
+                            Button(onClick = { openPayFor(w) }) { Text(strings("pay_salary")) }
+                        }
+                        Text(
+                            "${strings("salary_history")}: ${data.salaryPayments.count { it.workerId == w.id }}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -242,21 +329,56 @@ fun WorkersScreen(
                         Text("${Dates.format(pay.epochDay)} · ${pay.paymentMethod}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Text("-" + moneyText(pay.amountMinor, profile), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
+                    IconButton(onClick = {
+                        editingPayment = pay; payWorkerId = pay.workerId
+                        payPresetMonth = pay.monthKey; payPresetAmount = pay.amountMinor
+                        showWorkerForm = false; showPayForm = true
+                    }) {
+                        Icon(Icons.Filled.Edit, contentDescription = strings("edit"))
+                    }
+                    IconButton(onClick = { deletePayment = pay }) {
+                        Icon(Icons.Filled.Delete, contentDescription = strings("delete"))
+                    }
                 }
             }
         }
         item { Spacer(Modifier.height(24.dp)) }
     }
 
-    deleteWorker?.let { target ->
+    // Forms open in a bottom sheet, one at a time.
+    if (showWorkerForm) {
+        FormBottomSheet(onDismiss = { showWorkerForm = false; editingWorker = null }) {
+            WorkerForm(repo, strings, editingWorker,
+                onCancel = { showWorkerForm = false; editingWorker = null },
+                onSaved = { showWorkerForm = false; editingWorker = null; error = null; onChanged() },
+                onError = { error = it })
+        }
+    }
+    if (showPayForm) {
+        FormBottomSheet(onDismiss = { showPayForm = false; editingPayment = null; payWorkerId = 0L }) {
+            SalaryPaymentForm(
+                repo = repo, strings = strings,
+                workers = activeWorkers.ifEmpty { workers },
+                presetWorkerId = payWorkerId,
+                presetMonthKey = payPresetMonth,
+                presetAmountMinor = payPresetAmount,
+                editing = editingPayment,
+                onCancel = { showPayForm = false; editingPayment = null; payWorkerId = 0L },
+                onSaved = { showPayForm = false; editingPayment = null; payWorkerId = 0L; error = null; onChanged() },
+                onError = { error = it }
+            )
+        }
+    }
+
+    deleteWorkerTarget?.let { target ->
         ConfirmDeleteDialog(strings,
             onConfirm = {
                 scope.launch {
-                    try { withContext(Dispatchers.IO) { repo.deleteWorker(target.id) }; deleteWorker = null; onChanged() }
-                    catch (e: Exception) { error = e.message; deleteWorker = null }
+                    try { withContext(Dispatchers.IO) { repo.deleteWorker(target.id) }; deleteWorkerTarget = null; onChanged() }
+                    catch (e: Exception) { error = e.message; deleteWorkerTarget = null }
                 }
             },
-            onDismiss = { deleteWorker = null })
+            onDismiss = { deleteWorkerTarget = null })
     }
     deletePayment?.let { target ->
         ConfirmDeleteDialog(strings,
@@ -281,6 +403,9 @@ private fun WorkerForm(
     var phone by remember(editing?.id) { mutableStateOf(editing?.phone ?: "") }
     var salary by remember(editing?.id) { mutableStateOf(editing?.let { Money.minorToPlain(it.monthlySalaryMinor) } ?: "") }
     var startDate by remember(editing?.id) { mutableStateOf(Dates.format(editing?.startEpochDay ?: Dates.todayEpochDay())) }
+    var leftDate by remember(editing?.id) {
+        mutableStateOf(editing?.leftEpochDay?.takeIf { it > 0L }?.let { Dates.format(it) } ?: "")
+    }
     var status by remember(editing?.id) { mutableStateOf(editing?.status ?: "ACTIVE") }
     var notes by remember(editing?.id) { mutableStateOf(editing?.notes ?: "") }
     var saving by remember { mutableStateOf(false) }
@@ -292,23 +417,24 @@ private fun WorkerForm(
             LabeledField(role, { role = it }, strings("role"))
             LabeledField(phone, { phone = it }, strings("phone"), keyboardType = androidx.compose.ui.text.input.KeyboardType.Phone)
             MoneyField(salary, { salary = it }, strings("monthly_salary"))
+            if (editing != null) {
+                Text(strings("salary_rate_note"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             DateField(startDate, { startDate = it }, strings("start_date"))
             Text(strings("status"), style = MaterialTheme.typography.labelLarge)
             ChoiceRow(
-                listOf("ACTIVE", "LEFT"),
-                status,
-                { status = it }
+                listOf(strings("active"), strings("left_s")),
+                if (status == "ACTIVE") strings("active") else strings("left_s"),
+                { status = if (it == strings("active")) "ACTIVE" else "LEFT" }
             )
-            Text(
-                if (status == "ACTIVE") strings("active") else strings("mark_left"),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            LabeledField(leftDate, { leftDate = it }, strings("leaving_date"))
             LabeledField(notes, { notes = it }, strings("notes"), singleLine = false)
             FormActions(strings, saving, onCancel, {
                 val minor = Money.parseToMinor(salary)
                 val day = Dates.parse(startDate)
-                if (name.isBlank() || minor == null || day == null) {
+                val leftBlank = leftDate.isBlank()
+                val leftDay = if (leftBlank) 0L else Dates.parse(leftDate)
+                if (name.isBlank() || minor == null || day == null || leftDay == null) {
                     onError(strings("amount_required") + " " + strings("date_required")); return@FormActions
                 }
                 saving = true
@@ -317,7 +443,8 @@ private fun WorkerForm(
                         withContext(Dispatchers.IO) {
                             val w = WorkerEntity(
                                 id = editing?.id ?: 0L, name = name.trim(), role = role.trim(), phone = phone.trim(),
-                                monthlySalaryMinor = minor, startEpochDay = day, status = status, notes = notes.trim()
+                                monthlySalaryMinor = minor, startEpochDay = day, status = status, notes = notes.trim(),
+                                createdAt = editing?.createdAt ?: System.currentTimeMillis(), leftEpochDay = leftDay
                             )
                             if (editing == null) repo.addWorker(w) else repo.updateWorker(w)
                         }
@@ -334,6 +461,8 @@ private fun SalaryPaymentForm(
     repo: FarmRepository, strings: UiStrings,
     workers: List<WorkerEntity>,
     presetWorkerId: Long,
+    presetMonthKey: String?,
+    presetAmountMinor: Long?,
     editing: SalaryPaymentEntity?,
     onCancel: () -> Unit, onSaved: () -> Unit, onError: (String) -> Unit
 ) {
@@ -342,12 +471,13 @@ private fun SalaryPaymentForm(
         mutableStateOf(editing?.workerId ?: presetWorkerId.takeIf { it != 0L } ?: (workers.firstOrNull()?.id ?: 0L))
     }
     val selectedWorker = workers.firstOrNull { it.id == workerId }
-    var monthKey by remember(editing?.id, presetWorkerId) {
-        mutableStateOf(editing?.monthKey ?: Dates.monthKey(Dates.todayEpochDay()))
+    var monthKey by remember(editing?.id, presetWorkerId, presetMonthKey) {
+        mutableStateOf(editing?.monthKey ?: presetMonthKey ?: Dates.monthKey(Dates.todayEpochDay()))
     }
-    var amount by remember(editing?.id, presetWorkerId) {
+    var amount by remember(editing?.id, presetWorkerId, presetMonthKey, presetAmountMinor) {
         mutableStateOf(
             editing?.let { Money.minorToPlain(it.amountMinor) }
+                ?: presetAmountMinor?.takeIf { it > 0L }?.let { Money.minorToPlain(it) }
                 ?: selectedWorker?.let { if (it.monthlySalaryMinor > 0) Money.minorToPlain(it.monthlySalaryMinor) else "" }
                 ?: ""
         )
@@ -368,7 +498,11 @@ private fun SalaryPaymentForm(
                 workerId = chosen.toLongOrNull() ?: 0L
                 val w = workers.firstOrNull { it.id == workerId }
                 if (w != null && editing == null) {
-                    amount = Money.minorToPlain(w.monthlySalaryMinor)
+                    // Default the amount to the selected worker's salary, keeping
+                    // an explicit preset amount when the same worker was chosen.
+                    if (presetAmountMinor == null || presetWorkerId != w.id) {
+                        amount = if (w.monthlySalaryMinor > 0) Money.minorToPlain(w.monthlySalaryMinor) else ""
+                    }
                 }
             }
             LabeledField(monthKey, { monthKey = it }, strings("payment_month"), supporting = "YYYY-MM")

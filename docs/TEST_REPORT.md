@@ -73,6 +73,19 @@ this repository by CI on every push.
 - Web engine: workers suite added to `webapp/calc.test.js` — **55 assertions
   passing** (was 46), covering the same flow including duplicate rejection.
 
+## Phase 3 additions (2026-12-31 salary owed + design fixes)
+
+- `FinanceCalculatorTest.salaryOwed*`: Jack example ($50 from 2026-08-01,
+  $250 owed on 2026-12-31), part payments, old-rate preservation after a
+  raise, leaving-date stop, and month-not-yet-due behaviour.
+- `RepositoryRoomTest.workersMonthlySalaryFlow` (rewritten): owed statement
+  before any payment (cash untouched) → part payment ($30 of $50) → month
+  completion → overpayment rejected → salary raise keeps Sep at $50 →
+  leaving date limits due months to Aug–Oct → payment deletion reopens the
+  month → worker deletion clears payments/rates/linked rows.
+- Web engine: workers suite rewritten for the same rules — **65 assertions
+  passing**.
+
 ## Known limitations (documented, not hidden)
 
 - The APK is a **debug-signed** build (personal use). For Google Play or a

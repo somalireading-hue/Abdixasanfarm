@@ -109,20 +109,33 @@ customer, date, payment method. Anything not yet received stays as
 
 You can add your own categories in the form or in Settings.
 
-## 6b. Workers & monthly salaries
+## 6b. Workers & monthly salaries — what is owed
 
-Open **Money → Workers** (or More → Workers).
+Open **Money → Workers** (or More → Workers, or the Workers pill on Home).
 
 - **Add worker:** name, role/job, phone, monthly salary, start date, status
-  (Active / Left) and notes.
-- **Pay salary:** choose the worker, the month being paid (`YYYY-MM`, e.g. `2027-01`),
-  the amount (defaults to the worker's monthly salary), the date and payment method.
-  Each payment is recorded **once** as a *Workers' salaries* operating expense, so it
-  reduces profit and cash exactly once. Paying the same worker twice for the same
-  month is rejected — edit or delete the existing payment instead.
-- The screen shows the **monthly payroll** (sum of active workers' salaries) and
-  **paid this month** badges. Tap a worker to see their full salary history.
-  Deleting a worker removes their salary payments and the linked expenses/transactions.
+  (Active / Left), leaving date (blank while still working) and notes.
+- **Salary owed** counts every month from the worker's start month. A month
+  becomes due on its **last day**. Example: $50/month from 2026-08-01 with no
+  payments is **$250 owed on 2026-12-31** (Aug–Dec). The Workers screen shows
+  the **total owed** at the top and, on each worker's card, the amount owed
+  plus the list of unpaid months.
+- **Part payments are allowed:** several payments may target the same month
+  (e.g. $30 now, $20 later for a $50 month). Together they cannot exceed that
+  month's salary.
+- **Pay salary** defaults to the **oldest unpaid month** and the amount still
+  owed for it.
+- **Raising a salary preserves old rates:** changing the monthly salary
+  applies from now on — earlier unpaid months keep the rate that was in
+  effect then.
+- **Leaving date stops the count:** no months are due after the leaving month.
+- **Unpaid salary never touches cash:** owed amounts are informational only.
+  Cash and profit change only when a salary payment is actually recorded
+  (each payment is one *Workers' salaries* operating expense).
+
+Forms open in a **bottom sheet** (one at a time) across the app. Home shows
+only the balance hero, four key figures, quick actions and recent activity;
+the full figures, chart and breakdowns live in **Reports**.
 
 ## 7. Reading the Dashboard
 

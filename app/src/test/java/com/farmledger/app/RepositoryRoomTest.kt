@@ -123,52 +123,73 @@ class RepositoryRoomTest {
 
     @Test
     fun workersMonthlySalaryFlow() = runBlocking {
-        // Add a worker paid $500/month
+        val startDay = java.time.LocalDate.of(2026, 8, 1).toEpochDay()
+        val evaluationDay = java.time.LocalDate.of(2026, 12, 31).toEpochDay()
+        // Jack: $50/month from 2026-08-01
         val workerId = repo.addWorker(
             com.farmledger.app.data.WorkerEntity(
-                name = "Amina Ali", role = "Farm hand", phone = "063-000000",
-                monthlySalaryMinor = 50_000L, startEpochDay = today, status = "ACTIVE", notes = ""
+                name = "Jack", role = "Farm hand", phone = "063-000000",
+                monthlySalaryMinor = 5_000L, startEpochDay = startDay, status = "ACTIVE", notes = ""
             )
         )
-
-        // Pay December salary -> becomes one operating expense (Workers' salaries)
-        repo.recordSalaryPayment(workerId, 50_000L, today, "2026-12", "Cash", "December salary")
         var data = repo.loadAll()
-        var summary = FinanceCalculator.summarize(repo.toLedger(data))
-        assertEquals(50_000L, summary.operatingExpensesMinor)
-        assertEquals(50_000L, summary.expensesByCategory["Workers' salaries"])
-        assertEquals(-50_000L, summary.cashBalanceMinor)
-        assertTrue(repo.salaryPaidForMonth(workerId, "2026-12"))
-        assertEquals(1, data.workers.size)
-        assertEquals(1, data.salaryPayments.size)
+        val jack = data.workers.first()
 
-        // Paying the same month twice is rejected; a different month works
+        // On 2026-12-31 five months are due (Aug-Dec) = $250 owed; unpaid salary
+        // is not a transaction, so cash/profit are untouched.
+        var rows = repo.salaryStatement(jack, evaluationDay)
+        assertEquals(25_000L, com.farmledger.app.domain.SalaryCalculator.totalOwed(rows))
+        assertEquals(5, rows.size)
+        var summary = FinanceCalculator.summarize(repo.toLedger(data))
+        assertEquals(0L, summary.cashBalanceMinor)
+
+        // Part payment: $30 towards August -> $20 still owed for August, cash -$30 only.
+        repo.recordSalaryPayment(workerId, 3_000L, evaluationDay, "2026-08", "Cash", "Part payment")
+        data = repo.loadAll()
+        rows = repo.salaryStatement(jack, evaluationDay)
+        assertEquals(2_000L, rows.first { it.monthKey == "2026-08" }.owedMinor)
+        assertEquals(22_000L, com.farmledger.app.domain.SalaryCalculator.totalOwed(rows))
+        summary = FinanceCalculator.summarize(repo.toLedger(data))
+        assertEquals(-3_000L, summary.cashBalanceMinor)
+        assertEquals(3_000L, summary.expensesByCategory["Workers' salaries"])
+
+        // Completing the month works; overpaying the month is rejected.
+        repo.recordSalaryPayment(workerId, 2_000L, evaluationDay, "2026-08", "Cash", "Balance")
         var rejected = false
         try {
-            repo.recordSalaryPayment(workerId, 50_000L, today, "2026-12", "Cash", "Duplicate")
+            repo.recordSalaryPayment(workerId, 100L, evaluationDay, "2026-08", "Cash", "Extra")
         } catch (e: IllegalArgumentException) {
             rejected = true
         }
         assertTrue(rejected)
-        repo.recordSalaryPayment(workerId, 50_000L, today, "2027-01", "Mobile money", "January salary")
 
+        // Raise salary to $80: old unpaid months keep the old $50 rate.
+        repo.updateWorker(jack.copy(monthlySalaryMinor = 8_000L), salaryEffectiveEpochDay = evaluationDay)
+        data = repo.loadAll()
+        val jackNow = data.workers.first()
+        rows = repo.salaryStatement(jackNow, evaluationDay)
+        assertEquals(5_000L, rows.first { it.monthKey == "2026-09" }.rateMinor)
+        assertEquals(0L, rows.first { it.monthKey == "2026-08" }.owedMinor)
+
+        // Leaving date stops new due months (Oct is the last due month).
+        repo.updateWorker(jackNow.copy(status = "LEFT", leftEpochDay = java.time.LocalDate.of(2026, 10, 15).toEpochDay()))
+        data = repo.loadAll()
+        rows = repo.salaryStatement(data.workers.first(), evaluationDay)
+        assertEquals(listOf("2026-08", "2026-09", "2026-10"), rows.map { it.monthKey })
+
+        // Deleting a payment removes its expense/tx exactly once (August reopens).
+        val augPart = data.salaryPayments.first { it.amountMinor == 3_000L }
+        repo.deleteSalaryPayment(augPart.id)
         data = repo.loadAll()
         summary = FinanceCalculator.summarize(repo.toLedger(data))
-        assertEquals(100_000L, summary.operatingExpensesMinor)
+        assertEquals(2_000L, summary.operatingExpensesMinor)
 
-        // Deleting a salary payment removes its expense/tx exactly once
-        val jan = data.salaryPayments.first { it.monthKey == "2027-01" }
-        repo.deleteSalaryPayment(jan.id)
-        data = repo.loadAll()
-        summary = FinanceCalculator.summarize(repo.toLedger(data))
-        assertEquals(50_000L, summary.operatingExpensesMinor)
-        assertTrue(!repo.salaryPaidForMonth(workerId, "2027-01"))
-
-        // Deleting the worker removes remaining salary records cleanly
+        // Deleting the worker removes payments, rates and linked rows cleanly.
         repo.deleteWorker(workerId)
         data = repo.loadAll()
         assertTrue(data.workers.isEmpty())
         assertTrue(data.salaryPayments.isEmpty())
+        assertTrue(data.salaryRates.isEmpty())
         assertTrue(data.expenses.isEmpty())
     }
 }

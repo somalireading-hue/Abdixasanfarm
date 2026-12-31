@@ -3,7 +3,10 @@ package com.farmledger.app.data
 import android.content.Context
 import android.util.Base64
 import androidx.room.withTransaction
+import com.farmledger.app.domain.Dates
 import com.farmledger.app.domain.IncomeSnap
+import com.farmledger.app.domain.Money
+import com.farmledger.app.domain.SalaryCalculator
 import com.farmledger.app.domain.LedgerData
 import com.farmledger.app.domain.LivestockCounter
 import com.farmledger.app.domain.LoanSnap
@@ -37,6 +40,7 @@ data class AllData(
     val audit: List<AuditLogEntity> = emptyList(),
     val workers: List<WorkerEntity> = emptyList(),
     val salaryPayments: List<SalaryPaymentEntity> = emptyList(),
+    val salaryRates: List<WorkerSalaryRateEntity> = emptyList(),
     val settings: Map<String, String> = emptyMap()
 )
 
@@ -81,6 +85,7 @@ class FarmRepository(
     private val auditDao = db.auditDao()
     private val workerDao = db.workerDao()
     private val salaryPaymentDao = db.salaryPaymentDao()
+    private val salaryRateDao = db.workerSalaryRateDao()
 
     private suspend fun <T> inTx(block: suspend () -> T): T = db.withTransaction { block() }
 
@@ -123,6 +128,7 @@ class FarmRepository(
             audit = auditDao.recent(200),
             workers = workerDao.all(),
             salaryPayments = salaryPaymentDao.all(),
+            salaryRates = salaryRateDao.all(),
             settings = settingDao.all().associate { it.key to it.value }
         )
     }
@@ -1046,15 +1052,48 @@ class FarmRepository(
     suspend fun addWorker(worker: WorkerEntity): Long = inTx {
         require(worker.monthlySalaryMinor >= 0) { "Salary cannot be negative" }
         require(worker.name.isNotBlank()) { "Worker name is required" }
+        require(worker.leftEpochDay == 0L || worker.startEpochDay == 0L || worker.leftEpochDay >= worker.startEpochDay) {
+            "Leaving date cannot be before the start date"
+        }
         val id = workerDao.insert(worker)
+        // Seed the salary-rate history so this rate applies from the start date.
+        salaryRateDao.insert(
+            WorkerSalaryRateEntity(
+                workerId = id, amountMinor = worker.monthlySalaryMinor,
+                effectiveEpochDay = worker.startEpochDay
+            )
+        )
         log("Worker", id, "CREATE", null, worker.name)
         id
     }
 
-    suspend fun updateWorker(worker: WorkerEntity) = inTx {
+    suspend fun updateWorker(worker: WorkerEntity, salaryEffectiveEpochDay: Long = Dates.todayEpochDay(), leftEpochDayDefault: Long = Dates.todayEpochDay()) = inTx {
         val before = workerDao.byId(worker.id) ?: throw IllegalArgumentException("Worker not found")
-        workerDao.update(worker)
-        log("Worker", worker.id, "UPDATE", before, worker)
+        require(worker.leftEpochDay == 0L || worker.leftEpochDay >= worker.startEpochDay) {
+            "Leaving date cannot be before the start date"
+        }
+        // Marking a worker as Left without a leaving date means they left today.
+        val effective = if (worker.status == "LEFT" && worker.leftEpochDay == 0L) {
+            worker.copy(leftEpochDay = leftEpochDayDefault)
+        } else worker
+        workerDao.update(effective)
+        // Salary change: record a new rate effective today. Earlier months keep
+        // the old rate (see SalaryCalculator.rateForMonth).
+        if (effective.monthlySalaryMinor != before.monthlySalaryMinor) {
+            val today = salaryEffectiveEpochDay
+            val sameDay = salaryRateDao.onDate(worker.id, today)
+            if (sameDay != null) {
+                salaryRateDao.update(sameDay.copy(amountMinor = effective.monthlySalaryMinor))
+            } else {
+                salaryRateDao.insert(
+                    WorkerSalaryRateEntity(
+                        workerId = worker.id, amountMinor = effective.monthlySalaryMinor,
+                        effectiveEpochDay = today
+                    )
+                )
+            }
+        }
+        log("Worker", worker.id, "UPDATE", before, effective)
     }
 
     suspend fun deleteWorker(id: Long) = inTx {
@@ -1064,12 +1103,32 @@ class FarmRepository(
             if (pay.txId != 0L) txDao.delete(pay.txId)
             salaryPaymentDao.delete(pay.id)
         }
+        salaryRateDao.deleteByWorker(id)
         workerDao.delete(id)
         log("Worker", id, "DELETE", before, null)
     }
 
     suspend fun salaryPaidForMonth(workerId: Long, monthKey: String): Boolean =
         salaryPaymentDao.forMonth(workerId, monthKey) != null
+
+
+    /** Due-month salary statement for one worker (see SalaryCalculator).
+     *  Unpaid amounts are informational only — they are NOT transactions and
+     *  never reduce cash until a payment is recorded. */
+    suspend fun salaryStatement(worker: WorkerEntity, todayEpochDay: Long = Dates.todayEpochDay()): List<SalaryCalculator.MonthOwed> {
+        val rates = salaryRateDao.byWorker(worker.id).map {
+            SalaryCalculator.RatePoint(it.effectiveEpochDay, it.amountMinor)
+        }
+        val payments = salaryPaymentDao.byWorker(worker.id).map { it.monthKey to it.amountMinor }
+        return SalaryCalculator.statement(
+            startEpochDay = worker.startEpochDay,
+            leftEpochDay = worker.leftEpochDay,
+            fallbackMonthlyMinor = worker.monthlySalaryMinor,
+            rates = rates,
+            payments = payments,
+            todayEpochDay = todayEpochDay
+        )
+    }
 
     /**
      * Records one worker's salary for one month (yyyy-MM). Creates exactly
@@ -1084,8 +1143,19 @@ class FarmRepository(
         require(amountMinor > 0) { "Amount must be greater than zero" }
         require(Regex("""\d{4}-\d{2}""").matches(monthKey)) { "Month must be in YYYY-MM format" }
         val worker = workerDao.byId(workerId) ?: throw IllegalArgumentException("Worker not found")
-        require(salaryPaymentDao.forMonth(workerId, monthKey) == null) {
-            "Salary already recorded for ${worker.name} in $monthKey"
+        // Part payments are allowed: several payments may target the same month,
+        // but together they cannot exceed that month's salary rate.
+        val rates = salaryRateDao.byWorker(workerId).map {
+            SalaryCalculator.RatePoint(it.effectiveEpochDay, it.amountMinor)
+        }
+        val monthRate = SalaryCalculator.rateForMonth(monthKey, rates, worker.monthlySalaryMinor)
+        val alreadyPaid = salaryPaymentDao.byWorker(workerId)
+            .filter { it.monthKey == monthKey }.sumOf { it.amountMinor }
+        require(alreadyPaid < monthRate) {
+            "Salary for ${worker.name} in $monthKey is already fully paid"
+        }
+        require(amountMinor <= monthRate - alreadyPaid) {
+            "Payment exceeds the remaining salary for $monthKey (remaining: ${Money.minorToPlain(monthRate - alreadyPaid)})"
         }
         val cat = categoryDao.allActive().firstOrNull { it.systemKey == "salaries" }
         val description = "Salary: ${worker.name} ($monthKey)"
@@ -1119,9 +1189,15 @@ class FarmRepository(
         val before = salaryPaymentDao.byId(payment.id) ?: throw IllegalArgumentException("Salary payment not found")
         require(payment.amountMinor > 0) { "Amount must be greater than zero" }
         require(Regex("""\d{4}-\d{2}""").matches(payment.monthKey)) { "Month must be in YYYY-MM format" }
-        val existing = salaryPaymentDao.forMonth(payment.workerId, payment.monthKey)
-        require(existing == null || existing.id == payment.id) {
-            "Salary already recorded for this worker in ${payment.monthKey}"
+        val workerW = workerDao.byId(payment.workerId)
+        val ratesW = salaryRateDao.byWorker(payment.workerId).map {
+            SalaryCalculator.RatePoint(it.effectiveEpochDay, it.amountMinor)
+        }
+        val monthRateW = SalaryCalculator.rateForMonth(payment.monthKey, ratesW, workerW?.monthlySalaryMinor ?: 0L)
+        val paidByOthers = salaryPaymentDao.byWorker(payment.workerId)
+            .filter { it.monthKey == payment.monthKey && it.id != payment.id }.sumOf { it.amountMinor }
+        require(payment.amountMinor <= monthRateW - paidByOthers) {
+            "Payment exceeds the remaining salary for ${payment.monthKey}"
         }
         val worker = workerDao.byId(payment.workerId)
         val description = "Salary: ${worker?.name ?: "Worker"} (${payment.monthKey})"

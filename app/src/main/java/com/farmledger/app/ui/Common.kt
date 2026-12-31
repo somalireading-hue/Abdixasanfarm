@@ -3,7 +3,9 @@ package com.farmledger.app.ui
 import android.app.DatePickerDialog
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -27,7 +29,10 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -50,9 +55,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import com.farmledger.app.data.AllData
@@ -87,7 +95,8 @@ fun PillButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     selected: Boolean = false,
-    filled: Boolean = false
+    filled: Boolean = false,
+    compact: Boolean = false
 ) {
     val bg = if (selected || filled) FarmGreenColor else FarmPillBg
     val fg = if (selected || filled) androidx.compose.ui.graphics.Color.White else MaterialTheme.colorScheme.onSurface
@@ -100,8 +109,13 @@ fun PillButton(
             text,
             color = fg,
             fontWeight = if (selected || filled) FontWeight.Bold else FontWeight.SemiBold,
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 11.dp)
+            style = if (compact) MaterialTheme.typography.labelLarge
+                else MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
+            modifier = Modifier.padding(
+                horizontal = if (compact) 8.dp else 18.dp,
+                vertical = if (compact) 9.dp else 11.dp
+            )
         )
     }
 }
@@ -370,48 +384,93 @@ fun FormActions(
     }
 }
 
-/** Simple bar chart for monthly income / expenses / investments (no chart library needed). */
+/** Short month label for chart axes: "Aug" (or "Aug 26" when few months are shown). */
+fun monthShortLabel(label: String, withYear: Boolean): String {
+    val parts = label.split("-")
+    if (parts.size < 2) return label
+    val month = parts[1].toIntOrNull() ?: return label
+    val names = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+    val base = names.getOrElse(month - 1) { label }
+    return if (withYear && parts[0].length >= 4) base + " " + parts[0].takeLast(2) else base
+}
+
+@Composable
+fun ChartLegend(strings: UiStrings) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        ChartLegendItem(Color(0xFF1F6B3A), strings("total_income"))
+        ChartLegendItem(Color(0xFFC62828), strings("total_opex"))
+        ChartLegendItem(Color(0xFF1565C0), strings("total_additional_inv"))
+    }
+}
+
+@Composable
+private fun ChartLegendItem(color: Color, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier.size(11.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(3.dp)).background(color)
+        )
+        Spacer(Modifier.width(5.dp))
+        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** Simple bar chart for monthly income / expenses / investments (no chart library needed).
+ *  Month labels are drawn under each group inside the canvas so they stay aligned. */
 @Composable
 fun MonthlyBarChart(months: List<MonthBucket>, profile: FarmProfileEntity) {
     if (months.isEmpty()) return
     val maxVal = months.maxOf { m -> maxOf(m.incomeMinor, m.expenseMinor, m.investmentMinor) }.coerceAtLeast(1L)
     val shown = months.takeLast(12)
+    val measurer = rememberTextMeasurer()
+    val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
     Column {
-        Canvas(modifier = Modifier.fillMaxWidth().height(170.dp).padding(top = 8.dp)) {
+        Canvas(modifier = Modifier.fillMaxWidth().height(185.dp).padding(top = 8.dp)) {
             val w = size.width
             val h = size.height
+            val labelH = 20.dp.toPx()
+            val baseline = h - labelH
             val groupW = w / shown.size.coerceAtLeast(1)
             val barW = (groupW * 0.22f).coerceAtLeast(2f)
+            // baseline
+            drawRect(
+                color = Color(0xFFC9D4C5),
+                topLeft = Offset(0f, baseline),
+                size = Size(w, 1.5f)
+            )
             shown.forEachIndexed { i, m ->
                 val x0 = i * groupW + groupW * 0.12f
                 fun bar(value: Long, offset: Float, color: Color) {
-                    val bh = (value.toFloat() / maxVal.toFloat()) * (h - 18f)
-                    if (value > 0) {
-                        drawRect(
-                            color = color,
-                            topLeft = Offset(x0 + offset, h - bh),
-                            size = Size(barW, bh)
-                        )
-                    }
+                    if (value <= 0) return
+                    val bh = ((value.toFloat() / maxVal.toFloat()) * (baseline - 6f)).coerceAtLeast(2f)
+                    drawRect(
+                        color = color,
+                        topLeft = Offset(x0 + offset, baseline - bh),
+                        size = Size(barW, bh)
+                    )
                 }
-                bar(m.incomeMinor, 0f, Color(0xFF2E7D32))
+                bar(m.incomeMinor, 0f, Color(0xFF1F6B3A))
                 bar(m.expenseMinor, barW + 2f, Color(0xFFC62828))
                 bar(m.investmentMinor, (barW + 2f) * 2, Color(0xFF1565C0))
-            }
-        }
-        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-            shown.forEach { m ->
-                Text(
-                    "${m.label}  ",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                val text = monthShortLabel(m.label, shown.size <= 6)
+                val measured = measurer.measure(
+                    text,
+                    style = androidx.compose.ui.text.TextStyle(color = labelColor, fontSize = 10.sp)
+                )
+                drawText(
+                    measurer, text,
+                    topLeft = Offset(x0 + groupW * 0.36f - measured.size.width / 2f, baseline + 5.dp.toPx()),
+                    style = androidx.compose.ui.text.TextStyle(color = labelColor, fontSize = 10.sp)
                 )
             }
         }
         val last = shown.last()
         Text(
-            "${last.label}: ${moneyText(last.incomeMinor, profile)} / ${moneyText(last.expenseMinor, profile)}",
-            style = MaterialTheme.typography.bodySmall
+            "${monthShortLabel(last.label, true)}: ${moneyText(last.incomeMinor, profile)} / ${moneyText(last.expenseMinor, profile)}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }
@@ -495,4 +554,38 @@ fun presetLabel(strings: UiStrings, preset: String): String = when (preset) {
     "year" -> strings("this_year")
     "custom" -> strings("custom")
     else -> strings("all_time")
+}
+
+/** Opens a form in a modal bottom sheet (one sheet at a time). Content scrolls
+ *  inside the sheet so long forms stay reachable above the keyboard. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FormBottomSheet(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp)
+        ) {
+            content()
+        }
+    }
+}
+
+/** Readable EN/SO name for a ledger transaction type code. */
+fun txTypeLabel(strings: UiStrings, txType: String): String = when (txType) {
+    "CAPITAL_IN" -> strings("tx_capital_in")
+    "ADDITIONAL_INVESTMENT" -> strings("tx_additional_investment")
+    "LIVESTOCK_PURCHASE" -> strings("tx_livestock_purchase")
+    "OPERATING_EXPENSE" -> strings("tx_operating_expense")
+    "INCOME_CASH" -> strings("tx_income_cash")
+    "LOAN_RECEIVED" -> strings("tx_loan_received")
+    "LOAN_REPAYMENT" -> strings("tx_loan_repayment")
+    "OWNER_WITHDRAWAL" -> strings("tx_owner_withdrawal")
+    else -> txType
 }

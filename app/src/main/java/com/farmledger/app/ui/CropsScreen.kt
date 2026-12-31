@@ -81,15 +81,15 @@ fun CropsScreen(
             ErrorBanner(error)
             Spacer(Modifier.height(8.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { editingField = null; showFieldForm = true }, modifier = Modifier.weight(1f)) {
+                Button(onClick = { editingField = null; showFieldForm = true; showCycleForm = false; showHarvestForm = false }, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Filled.Add, contentDescription = null); Text(strings("add_field"))
                 }
-                Button(onClick = { editingCycle = null; showCycleForm = true }, modifier = Modifier.weight(1f)) {
+                Button(onClick = { editingCycle = null; showCycleForm = true; showFieldForm = false; showHarvestForm = false }, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Filled.Add, contentDescription = null); Text(strings("crop_cycles"))
                 }
             }
             OutlinedButton(onClick = { onOpenWorkers() }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
-                Text("👥 " + strings("workers") + " — " + strings("monthly_salary"))
+                Text(strings("workers") + " — " + strings("monthly_salary"))
             }
             Spacer(Modifier.height(4.dp))
             Text(
@@ -99,34 +99,18 @@ fun CropsScreen(
                 modifier = Modifier.padding(vertical = 8.dp)
             )
         }
-        if (showFieldForm) {
-            item {
-                FieldForm(repo, strings, editingField,
-                    onCancel = { showFieldForm = false; editingField = null },
-                    onSaved = { showFieldForm = false; editingField = null; onChanged() },
-                    onError = { error = it })
-            }
-        }
-        if (showCycleForm) {
-            item {
-                CycleForm(repo, strings, editingCycle, data.fields,
-                    onCancel = { showCycleForm = false; editingCycle = null },
-                    onSaved = { showCycleForm = false; editingCycle = null; onChanged() },
-                    onError = { error = it })
-            }
-        }
         item { SectionTitle("${strings("fields")} (${data.fields.size})") }
         if (data.fields.isEmpty()) item { EmptyState(strings("no_records")) }
         items(data.fields) { f ->
-            Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable { editingField = f; showFieldForm = true }) {
+            Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable { editingField = f; showFieldForm = true; showCycleForm = false; showHarvestForm = false }) {
                 Row(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("🌾", style = MaterialTheme.typography.titleLarge)
+                    Text("F", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.padding(horizontal = 4.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(f.name, fontWeight = FontWeight.Bold)
                         Text("${f.sizeValue} ${f.sizeUnit}" + if (f.location.isNotBlank()) " · ${f.location}" else "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    IconButton(onClick = { editingField = f; showFieldForm = true }) { Icon(Icons.Filled.Edit, contentDescription = strings("edit")) }
+                    IconButton(onClick = { editingField = f; showFieldForm = true; showCycleForm = false; showHarvestForm = false }) { Icon(Icons.Filled.Edit, contentDescription = strings("edit")) }
                     IconButton(onClick = { deleteField = f }) { Icon(Icons.Filled.Delete, contentDescription = strings("delete")) }
                 }
             }
@@ -148,7 +132,7 @@ fun CropsScreen(
                         Text("${strings("cycle_expenses")}: ${moneyText(exp, profile)} · ${strings("cycle_sales")}: ${moneyText(inc, profile)}", style = MaterialTheme.typography.bodySmall)
                     }
                     Text(moneyText(profit, profile), fontWeight = FontWeight.Bold, color = if (profit >= 0) Color(0xFF2E7D32) else Color(0xFFC62828))
-                    IconButton(onClick = { editingCycle = c; showCycleForm = true }) { Icon(Icons.Filled.Edit, contentDescription = strings("edit")) }
+                    IconButton(onClick = { editingCycle = c; showCycleForm = true; showFieldForm = false; showHarvestForm = false }) { Icon(Icons.Filled.Edit, contentDescription = strings("edit")) }
                     IconButton(onClick = { deleteCycle = c }) { Icon(Icons.Filled.Delete, contentDescription = strings("delete")) }
                 }
             }
@@ -171,6 +155,11 @@ fun CropsScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = { showHarvestForm = !showHarvestForm }) { Text(strings("add_harvest")) }
                             listOf("GROWING", "HARVESTED", "CLOSED").forEach { st ->
+                                val stLabel = when (st) {
+                                    "GROWING" -> strings("status_growing")
+                                    "HARVESTED" -> strings("status_harvested")
+                                    else -> strings("status_closed")
+                                }
                                 androidx.compose.material3.FilterChip(
                                     selected = selectedCycle.status == st,
                                     onClick = {
@@ -179,19 +168,11 @@ fun CropsScreen(
                                             onChanged()
                                         }
                                     },
-                                    label = { Text(st) }
+                                    label = { Text(stLabel) }
                                 )
                             }
                         }
                     }
-                }
-            }
-            if (showHarvestForm) {
-                item {
-                    HarvestForm(repo, strings, selectedCycle.id,
-                        onCancel = { showHarvestForm = false },
-                        onSaved = { showHarvestForm = false; onChanged() },
-                        onError = { error = it })
                 }
             }
             item { SectionTitle(strings("harvests")) }
@@ -199,13 +180,38 @@ fun CropsScreen(
             items(cycleHarvests) { h ->
                 Card(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
                     Row(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("🧺 ${h.quantity} ${h.unit} · ${Dates.format(h.epochDay)}", modifier = Modifier.weight(1f))
+                        Text("${h.quantity} ${h.unit} · ${Dates.format(h.epochDay)}", modifier = Modifier.weight(1f))
                         IconButton(onClick = { deleteHarvestId = h.id }) { Icon(Icons.Filled.Delete, contentDescription = strings("delete")) }
                     }
                 }
             }
         }
         item { Spacer(Modifier.height(24.dp)) }
+    }
+
+    if (showFieldForm) {
+        FormBottomSheet(onDismiss = { showFieldForm = false; editingField = null }) {
+            FieldForm(repo, strings, editingField,
+                onCancel = { showFieldForm = false; editingField = null },
+                onSaved = { showFieldForm = false; editingField = null; onChanged() },
+                onError = { error = it })
+        }
+    }
+    if (showCycleForm) {
+        FormBottomSheet(onDismiss = { showCycleForm = false; editingCycle = null }) {
+            CycleForm(repo, strings, editingCycle, data.fields,
+                onCancel = { showCycleForm = false; editingCycle = null },
+                onSaved = { showCycleForm = false; editingCycle = null; onChanged() },
+                onError = { error = it })
+        }
+    }
+    if (showHarvestForm && selectedCycle != null) {
+        FormBottomSheet(onDismiss = { showHarvestForm = false }) {
+            HarvestForm(repo, strings, selectedCycle.id,
+                onCancel = { showHarvestForm = false },
+                onSaved = { showHarvestForm = false; onChanged() },
+                onError = { error = it })
+        }
     }
 
     deleteField?.let { target ->

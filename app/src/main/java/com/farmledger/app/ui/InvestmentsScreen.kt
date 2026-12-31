@@ -105,21 +105,6 @@ fun InvestmentsScreen(
                 Column(modifier = Modifier.padding(14.dp)) { BreakdownBars(byCategory, profile) }
             }
         }
-        if (showForm) {
-            item {
-                InvestmentForm(
-                    repo = repo, strings = strings, profile = profile,
-                    categories = invCategories.map { it.id to it.name },
-                    editing = editing,
-                    onCancel = { showForm = false; editing = null },
-                    onSaved = {
-                        showForm = false; editing = null; error = null
-                        onChanged()
-                    },
-                    onError = { error = it }
-                )
-            }
-        }
         item { SectionTitle(strings("investments") + " (${filtered.size})") }
         if (filtered.isEmpty()) {
             item { EmptyState(strings("no_records")) }
@@ -194,6 +179,22 @@ fun InvestmentsScreen(
             }
         }
         item { Spacer(Modifier.height(24.dp)) }
+    }
+
+    if (showForm) {
+        FormBottomSheet(onDismiss = { showForm = false; editing = null }) {
+            InvestmentForm(
+                repo = repo, strings = strings, profile = profile,
+                categories = invCategories.map { it.id to it.name },
+                editing = editing,
+                onCancel = { showForm = false; editing = null },
+                onSaved = {
+                    showForm = false; editing = null; error = null
+                    onChanged()
+                },
+                onError = { error = it }
+            )
+        }
     }
 
     deleteTarget?.let { target ->

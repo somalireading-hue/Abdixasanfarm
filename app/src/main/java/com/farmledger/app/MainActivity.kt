@@ -25,6 +25,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.HorizontalDivider
@@ -344,13 +347,13 @@ private fun FarmLedgerApp() {
                             Text(strings("nav_money"), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.ExtraBold)
                             Spacer(Modifier.height(12.dp))
                             Row(
-                                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                PillButton(strings("investments"), { moneySub = "investments"; pendingAction = null }, selected = moneySub == "investments")
-                                PillButton(strings("expenses"), { moneySub = "expenses"; pendingAction = null }, selected = moneySub == "expenses")
-                                PillButton(strings("income"), { moneySub = "income"; pendingAction = null }, selected = moneySub == "income")
-                                PillButton(strings("workers"), { moneySub = "workers"; pendingAction = null }, selected = moneySub == "workers")
+                                PillButton(strings("investments"), { moneySub = "investments"; pendingAction = null }, modifier = Modifier.weight(1f), selected = moneySub == "investments", compact = true)
+                                PillButton(strings("expenses"), { moneySub = "expenses"; pendingAction = null }, modifier = Modifier.weight(1f), selected = moneySub == "expenses", compact = true)
+                                PillButton(strings("income"), { moneySub = "income"; pendingAction = null }, modifier = Modifier.weight(1f), selected = moneySub == "income", compact = true)
+                                PillButton(strings("workers"), { moneySub = "workers"; pendingAction = null }, modifier = Modifier.weight(1f), selected = moneySub == "workers", compact = true)
                             }
                             Spacer(Modifier.height(6.dp))
                         }
@@ -398,11 +401,11 @@ private fun FarmLedgerApp() {
                             Text(strings("nav_more"), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.ExtraBold)
                             Text(strings("more_subtitle"), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                             Spacer(Modifier.height(16.dp))
-                            MoreCard("📊", strings("reports"), strings("reports_subtitle")) { moreSub = "reports" }
+                            MoreCard(Icons.Filled.List, strings("reports"), strings("reports_subtitle")) { moreSub = "reports" }
                             Spacer(Modifier.height(12.dp))
-                            MoreCard("👥", strings("workers"), strings("monthly_salary") + " · " + strings("paid_this_month")) { openWorkers() }
+                            MoreCard(Icons.Filled.Person, strings("workers"), strings("monthly_salary") + " · " + strings("paid_this_month")) { openWorkers() }
                             Spacer(Modifier.height(12.dp))
-                            MoreCard("⚙️", strings("settings"), strings("settings_subtitle")) { moreSub = "settings" }
+                            MoreCard(Icons.Filled.Settings, strings("settings"), strings("settings_subtitle")) { moreSub = "settings" }
                         }
                     } else {
                         Column(modifier = Modifier.fillMaxSize()) {
@@ -433,7 +436,7 @@ private fun FarmLedgerApp() {
 }
 
 @Composable
-private fun MoreCard(icon: String, title: String, subtitle: String, onClick: () -> Unit) {
+private fun MoreCard(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth().clickable { onClick() }
     ) {
@@ -445,7 +448,7 @@ private fun MoreCard(icon: String, title: String, subtitle: String, onClick: () 
                 modifier = Modifier.size(52.dp).clip(CircleShape).background(Color(0xFFDCE9DC)),
                 contentAlignment = Alignment.Center
             ) {
-                Text(icon, fontSize = 24.sp)
+                Icon(icon, contentDescription = null, tint = FarmGreen, modifier = Modifier.size(26.dp))
             }
             Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -475,7 +478,12 @@ private fun PinGate(strings: UiStrings, onUnlock: () -> Unit) {
                 modifier = Modifier.padding(26.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text("🌱", style = MaterialTheme.typography.displayMedium)
+                Box(
+                    modifier = Modifier.size(64.dp).clip(CircleShape).background(FarmGreen),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Filled.Lock, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
+                }
                 Spacer(Modifier.height(10.dp))
                 Text(strings("app_name"), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
                 Spacer(Modifier.height(8.dp))

@@ -1,5 +1,6 @@
 package com.farmledger.app.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -422,7 +423,9 @@ data class WorkerEntity(
     val startEpochDay: Long = 0L,
     val status: String = "ACTIVE", // ACTIVE, LEFT
     val notes: String = "",
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    // 0 = still working here. Last column so the v2->v3 ADD COLUMN migration aligns.
+    @ColumnInfo(defaultValue = "0") val leftEpochDay: Long = 0L
 )
 
 /**
@@ -442,4 +445,19 @@ data class SalaryPaymentEntity(
     val txId: Long = 0L,
     val expenseId: Long = 0L,
     val notes: String = ""
+)
+
+
+/**
+ * Salary rate history for one worker: the monthly salary amount that became
+ * effective on [effectiveEpochDay]. A month's salary is the latest rate
+ * effective on or before that month's last day, so raising a salary never
+ * rewrites earlier unpaid months (they keep the old rate).
+ */
+@Entity(tableName = "worker_salary_rate")
+data class WorkerSalaryRateEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val workerId: Long,
+    val amountMinor: Long,
+    val effectiveEpochDay: Long
 )

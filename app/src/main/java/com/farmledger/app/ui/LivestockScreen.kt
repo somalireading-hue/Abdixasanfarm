@@ -62,14 +62,9 @@ private fun movementLabel(strings: UiStrings, type: String): String = when (type
     else -> type
 }
 
-private fun speciesEmoji(species: String): String = when (species.lowercase()) {
-    "cattle" -> "🐄"
-    "camel" -> "🐪"
-    "goat" -> "🐐"
-    "sheep" -> "🐑"
-    "chicken" -> "🐔"
-    else -> "🐾"
-}
+/** Short species badge (first letter) shown instead of an emoji. */
+private fun speciesBadge(species: String): String =
+    species.trim().firstOrNull()?.uppercase() ?: "?"
 
 @Composable
 fun LivestockScreen(
@@ -138,54 +133,17 @@ fun LivestockScreen(
             }
             Spacer(Modifier.height(8.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { form = LiveForm.SALE }, modifier = Modifier.weight(1f)) { Text("💵 ${strings("record_sale")}") }
+                OutlinedButton(onClick = { form = LiveForm.SALE }, modifier = Modifier.weight(1f)) { Text(strings("record_sale")) }
                 OutlinedButton(onClick = { form = LiveForm.MOVEMENT }, modifier = Modifier.weight(1f)) { Text(strings("add_movement")) }
             }
             Spacer(Modifier.height(8.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { form = LiveForm.HEALTH }, modifier = Modifier.weight(1f)) { Text("🩺 ${strings("add_health")}") }
-                OutlinedButton(onClick = { form = LiveForm.FEED }, modifier = Modifier.weight(1f)) { Text("🌿 ${strings("add_feed")}") }
+                OutlinedButton(onClick = { form = LiveForm.HEALTH }, modifier = Modifier.weight(1f)) { Text(strings("add_health")) }
+                OutlinedButton(onClick = { form = LiveForm.FEED }, modifier = Modifier.weight(1f)) { Text(strings("add_feed")) }
             }
             LabeledField(search, { search = it }, strings("search"))
         }
 
-        when (form) {
-            LiveForm.CHOOSER -> item {
-                Card(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(strings("add_livestock"), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                        Button(onClick = { editingAnimal = null; form = LiveForm.ANIMAL }, modifier = Modifier.fillMaxWidth()) { Text(strings("individual")) }
-                        Button(onClick = { editingGroup = null; form = LiveForm.GROUP }, modifier = Modifier.fillMaxWidth()) { Text(strings("group_label")) }
-                        OutlinedButton(onClick = { form = LiveForm.NONE }, modifier = Modifier.fillMaxWidth()) { Text(strings("cancel")) }
-                    }
-                }
-            }
-            LiveForm.GROUP -> item {
-                GroupForm(repo, strings, editingGroup, speciesList,
-                    onCancel = { done() }, onSaved = { done() }, onError = { error = it })
-            }
-            LiveForm.ANIMAL -> item {
-                AnimalForm(repo, strings, editingAnimal, groups.map { it.id to "${it.name} (${it.species})" }, speciesList,
-                    onCancel = { done() }, onSaved = { done() }, onError = { error = it })
-            }
-            LiveForm.SALE -> item {
-                SaleForm(repo, strings, data.groups, data.animals, groupCounts,
-                    onCancel = { form = LiveForm.NONE }, onSaved = { done() }, onError = { error = it })
-            }
-            LiveForm.MOVEMENT -> item {
-                MovementForm(repo, strings, data.groups, data.animals, groupCounts,
-                    onCancel = { form = LiveForm.NONE }, onSaved = { done() }, onError = { error = it })
-            }
-            LiveForm.HEALTH -> item {
-                HealthForm(repo, strings, data.groups, data.animals,
-                    onCancel = { form = LiveForm.NONE }, onSaved = { done() }, onError = { error = it })
-            }
-            LiveForm.FEED -> item {
-                FeedForm(repo, strings, data.groups,
-                    onCancel = { form = LiveForm.NONE }, onSaved = { done() }, onError = { error = it })
-            }
-            LiveForm.NONE -> {}
-        }
 
         item { SectionTitle("${strings("groups")} (${groups.size})") }
         if (groups.isEmpty()) item { EmptyState(strings("no_records")) }
@@ -195,7 +153,7 @@ fun LivestockScreen(
                 selectedGroupId = if (selectedGroupId == g.id) 0L else g.id
             }) {
                 Row(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(speciesEmoji(g.species), style = MaterialTheme.typography.headlineSmall)
+                    Text(speciesBadge(g.species), style = MaterialTheme.typography.headlineSmall)
                     Spacer(Modifier.padding(horizontal = 4.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text("${g.name} · ${g.species}", fontWeight = FontWeight.Bold)
@@ -234,7 +192,7 @@ fun LivestockScreen(
         items(animalsFiltered) { a ->
             Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable { editingAnimal = a; form = LiveForm.ANIMAL }) {
                 Row(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(speciesEmoji(a.species), style = MaterialTheme.typography.titleLarge)
+                    Text(speciesBadge(a.species), style = MaterialTheme.typography.titleLarge)
                     Spacer(Modifier.padding(horizontal = 4.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text("${a.species} ${a.tag.ifBlank { "—" }} · ${a.sex}", fontWeight = FontWeight.Bold)
@@ -308,6 +266,34 @@ fun LivestockScreen(
             }
         }
         item { Spacer(Modifier.height(24.dp)) }
+    }
+
+    if (form != LiveForm.NONE) {
+        FormBottomSheet(onDismiss = { form = LiveForm.NONE }) {
+            when (form) {
+                LiveForm.CHOOSER -> Card(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(strings("add_livestock"), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                        Button(onClick = { editingAnimal = null; form = LiveForm.ANIMAL }, modifier = Modifier.fillMaxWidth()) { Text(strings("individual")) }
+                        Button(onClick = { editingGroup = null; form = LiveForm.GROUP }, modifier = Modifier.fillMaxWidth()) { Text(strings("group_label")) }
+                        OutlinedButton(onClick = { form = LiveForm.NONE }, modifier = Modifier.fillMaxWidth()) { Text(strings("cancel")) }
+                    }
+                }
+                LiveForm.GROUP -> GroupForm(repo, strings, editingGroup, speciesList,
+                    onCancel = { done() }, onSaved = { done() }, onError = { error = it })
+                LiveForm.ANIMAL -> AnimalForm(repo, strings, editingAnimal, groups.map { it.id to "${it.name} (${it.species})" }, speciesList,
+                    onCancel = { done() }, onSaved = { done() }, onError = { error = it })
+                LiveForm.SALE -> SaleForm(repo, strings, data.groups, data.animals, groupCounts,
+                    onCancel = { form = LiveForm.NONE }, onSaved = { done() }, onError = { error = it })
+                LiveForm.MOVEMENT -> MovementForm(repo, strings, data.groups, data.animals, groupCounts,
+                    onCancel = { form = LiveForm.NONE }, onSaved = { done() }, onError = { error = it })
+                LiveForm.HEALTH -> HealthForm(repo, strings, data.groups, data.animals,
+                    onCancel = { form = LiveForm.NONE }, onSaved = { done() }, onError = { error = it })
+                LiveForm.FEED -> FeedForm(repo, strings, data.groups,
+                    onCancel = { form = LiveForm.NONE }, onSaved = { done() }, onError = { error = it })
+                LiveForm.NONE -> {}
+            }
+        }
     }
 
     deleteMovement?.let { target ->

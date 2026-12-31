@@ -501,3 +501,24 @@ interface SalaryPaymentDao {
     @Query("DELETE FROM salary_payment WHERE id = :id")
     suspend fun delete(id: Long)
 }
+
+@Dao
+interface WorkerSalaryRateDao {
+    @Query("SELECT * FROM worker_salary_rate ORDER BY workerId, effectiveEpochDay, id")
+    suspend fun all(): List<WorkerSalaryRateEntity>
+
+    @Query("SELECT * FROM worker_salary_rate WHERE workerId = :workerId ORDER BY effectiveEpochDay, id")
+    suspend fun byWorker(workerId: Long): List<WorkerSalaryRateEntity>
+
+    @Query("SELECT * FROM worker_salary_rate WHERE workerId = :workerId AND effectiveEpochDay = :effectiveEpochDay LIMIT 1")
+    suspend fun onDate(workerId: Long, effectiveEpochDay: Long): WorkerSalaryRateEntity?
+
+    @Insert
+    suspend fun insert(rate: WorkerSalaryRateEntity): Long
+
+    @Update
+    suspend fun update(rate: WorkerSalaryRateEntity)
+
+    @Query("DELETE FROM worker_salary_rate WHERE workerId = :workerId")
+    suspend fun deleteByWorker(workerId: Long)
+}

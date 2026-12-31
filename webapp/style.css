@@ -13,7 +13,9 @@ body{margin:0;font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Robo
 .tagline{font-size:12px;color:var(--muted)}
 .tabs{position:fixed;left:0;right:0;bottom:0;z-index:30;display:flex;justify-content:space-around;background:#fff;border-top:1px solid #E1E8DC;padding:8px 6px calc(8px + env(safe-area-inset-bottom));box-shadow:0 -2px 14px rgba(31,107,58,.06)}
 .tab{flex:1;border:none;background:transparent;color:#71806F;border-radius:999px;padding:6px 2px;font-size:11.5px;font-weight:600;cursor:pointer;white-space:nowrap;display:flex;flex-direction:column;align-items:center;gap:2px;max-width:150px}
-.tab-icon{font-size:21px;line-height:1;padding:5px 16px;border-radius:999px}
+.tab-icon{font-size:21px;line-height:1;padding:5px 16px;border-radius:999px;display:flex}
+.tab-icon svg{width:22px;height:22px;display:block}
+.more-icon svg{width:26px;height:26px;color:var(--green);display:block}
 .tab.active{color:var(--green)}
 .tab.active .tab-icon{background:#DCE9DC}
 .tab:active{transform:scale(.97)}
@@ -80,7 +82,7 @@ table.report th{background:var(--green-soft);color:var(--green-dark);position:st
 .period-row{display:flex;gap:6px;overflow-x:auto;padding:4px 2px 8px;scrollbar-width:none}
 .subnav{display:flex;gap:8px;overflow-x:auto;padding:8px 2px 4px;scrollbar-width:none}
 .subnav::-webkit-scrollbar{display:none}
-.subnav .btn{flex:0 0 auto}
+.subnav .btn{flex:1 1 0;padding:10px 6px;font-size:13px;white-space:nowrap}
 .period-row::-webkit-scrollbar{display:none}
 .period-btn{flex:0 0 auto}
 

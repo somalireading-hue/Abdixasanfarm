@@ -120,26 +120,53 @@ assert.ok(C.buildCsv(["A", "B"], [["1", "x,y"]]).includes('1,"x,y"')); passed++;
 assert.deepStrictEqual(C.presetRange("all"), [null, null]); passed++;
 assert.deepStrictEqual(C.presetRange("today"), [today, today]); passed++;
 
-// Workers: monthly salary flow
+// Workers: monthly salary flow — Jack $50/month from 2026-08-01, evaluated 2026-12-31
 {
   const wState = C.createState();
-  const wid = C.addWorker(wState, { name: "Amina Ali", role: "Farm hand", phone: "063", monthlySalaryMinor: 50000, startDate: today });
-  C.recordSalaryPayment(wState, { workerId: wid, amountMinor: 50000, date: today, monthKey: "2026-12", paymentMethod: "Cash" });
-  let ws = C.summarize(wState, null, null);
-  eq(ws.operatingExpensesMinor, 50000, "Salary is one operating expense");
-  eq(ws.expensesByCategory["Workers' salaries"], 50000, "Salary category breakdown");
-  eq(C.salaryPaidForMonth(wState, wid, "2026-12"), true, "Paid flag for month");
-  throws(() => C.recordSalaryPayment(wState, { workerId: wid, amountMinor: 50000, date: today, monthKey: "2026-12" }), "Duplicate month salary rejected");
-  C.recordSalaryPayment(wState, { workerId: wid, amountMinor: 50000, date: today, monthKey: "2027-01", paymentMethod: "Mobile money" });
-  ws = C.summarize(wState, null, null);
-  eq(ws.operatingExpensesMinor, 100000, "Two monthly salaries = $1,000 expenses");
-  const jan = wState.salaryPayments.find(p => p.monthKey === "2027-01");
-  C.deleteSalaryPayment(wState, jan.id);
-  ws = C.summarize(wState, null, null);
-  eq(ws.operatingExpensesMinor, 50000, "Deleting salary removes its expense once");
+  const wid = C.addWorker(wState, { name: "Jack", role: "Farm hand", phone: "063", monthlySalaryMinor: 50000, startDate: "2026-08-01" });
+  const EVAL = "2026-12-31";
+  let stmt = C.salaryStatement(wState, wid, EVAL);
+  eq(stmt.length, 5, "Jack: Aug-Dec due on 2026-12-31");
+  eq(stmt.map(r => r.monthKey).join(","), "2026-08,2026-09,2026-10,2026-11,2026-12", "Jack due months");
+  eq(C.salaryTotalOwed(wState, wid, EVAL), 250000, "Jack owed $2,500 (5 x $500)");
+  eq(C.summarize(wState, null, null).cashBalanceMinor, 0, "Unpaid salary does not reduce cash");
+
+  // Part payment $300 towards August
+  C.recordSalaryPayment(wState, { workerId: wid, amountMinor: 30000, date: EVAL, monthKey: "2026-08", paymentMethod: "Cash" });
+  stmt = C.salaryStatement(wState, wid, EVAL);
+  eq(stmt[0].owedMinor, 20000, "Part payment leaves $200 owed for August");
+  eq(C.salaryTotalOwed(wState, wid, EVAL), 220000, "Total owed after part payment");
+  eq(C.summarize(wState, null, null).cashBalanceMinor, -30000, "Cash moves only by the part payment");
+  eq(C.summarize(wState, null, null).expensesByCategory["Workers' salaries"], 30000, "Salary category breakdown");
+
+  // Complete August; further payment for August rejected
+  C.recordSalaryPayment(wState, { workerId: wid, amountMinor: 20000, date: EVAL, monthKey: "2026-08", paymentMethod: "Cash" });
+  throws(() => C.recordSalaryPayment(wState, { workerId: wid, amountMinor: 10000, date: EVAL, monthKey: "2026-08" }), "Fully-paid month rejects more");
+  throws(() => C.recordSalaryPayment(wState, { workerId: wid, amountMinor: 60000, date: EVAL, monthKey: "2026-09" }), "Overpayment beyond month rate rejected");
+
+  // Raise salary now ($800 effective today in test env = test run date); old months keep $500.
+  // Use an explicit rate row to simulate the raise effective 2026-11-01 for determinism.
+  wState.salaryRates.push({ id: 999001, workerId: wid, amountMinor: 80000, effectiveDate: "2026-11-01" });
+  stmt = C.salaryStatement(wState, wid, EVAL);
+  eq(stmt.find(r => r.monthKey === "2026-09").rateMinor, 50000, "September keeps old rate");
+  eq(stmt.find(r => r.monthKey === "2026-10").rateMinor, 50000, "October keeps old rate");
+  eq(stmt.find(r => r.monthKey === "2026-11").rateMinor, 80000, "November uses new rate");
+
+  // Leaving date stops due months at October
+  C.updateWorker(wState, wid, { status: "LEFT", leftDate: "2026-10-15" });
+  stmt = C.salaryStatement(wState, wid, EVAL);
+  eq(stmt.map(r => r.monthKey).join(","), "2026-08,2026-09,2026-10", "Due months stop at leaving month");
+
+  // Deleting a salary payment removes its expense/tx exactly once
+  const part = wState.salaryPayments.find(p => p.amountMinor === 30000);
+  C.deleteSalaryPayment(wState, part.id);
+  eq(C.summarize(wState, null, null).operatingExpensesMinor, 20000, "Deleting payment removes its expense once");
+
+  // Delete worker clears payments + rates
   C.deleteWorker(wState, wid);
   eq(wState.workers.length, 0, "Worker deleted");
   eq(wState.salaryPayments.length, 0, "Worker payments deleted with worker");
+  eq(wState.salaryRates.length, 0, "Worker rates deleted with worker");
   eq(C.summarize(wState, null, null).operatingExpensesMinor, 0, "Expenses cleared after worker deletion");
 }
 

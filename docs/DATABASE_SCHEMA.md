@@ -1,8 +1,10 @@
 # FarmLedger Database Schema (Room / SQLite)
 
-**Current version: 2.** v1 → v2 adds only the `worker` and `salary_payment`
-tables (explicit `MIGRATION_1_2`, no destructive fallback — existing farm data
-is never touched by the upgrade).
+**Current version: 3.** v1 → v2 adds the `worker` and `salary_payment` tables
+(`MIGRATION_1_2`); v2 → v3 adds `worker.leftEpochDay` (0 = still working) and
+the `worker_salary_rate` history table, backfilling one initial rate per
+worker (`MIGRATION_2_3`). All migrations are explicit — no destructive
+fallback, existing farm data is never touched.
 
 Database file: `farmledger.db` (Android app, on-device, offline).
 Version 1. **No destructive-migration fallback is configured** — schema

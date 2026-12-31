@@ -89,7 +89,7 @@
       categories: [], txs: [], investments: [], assets: [], groups: [], animals: [], movements: [],
       health: [], feeds: [], fields: [], cycles: [], harvests: [], expenses: [], incomes: [],
       customers: [], suppliers: [], loans: [], loanPayments: [], payments: [], audit: [],
-      workers: [], salaryPayments: [],
+      workers: [], salaryPayments: [], salaryRates: [],
       seq: 1000
     };
     EXPENSE_SEED.forEach(function (c, i) { state.categories.push({ id: ++state.seq, name: c[1], kind: "EXPENSE", systemKey: c[0], isCustom: false, active: true, sortOrder: i }); });
@@ -525,8 +525,59 @@
 
 
   // ---- workers & monthly salaries ----
+  // A month is due on its last day, counting from the worker's start month up
+  // to (and including) the leaving month. Each month's amount is the salary
+  // rate effective on that month's last day, so earlier months keep their old
+  // rate after a raise. Part payments are allowed (several payments may target
+  // one month, capped at that month's rate). Owed amounts are informational
+  // only: they are not transactions and never reduce cash until paid.
+  function monthKeyOf(iso) { return String(iso || "").slice(0, 7); }
+  function monthEndISO(monthKey) {
+    var y = Number(monthKey.slice(0, 4)), m = Number(monthKey.slice(5, 7));
+    var last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    return monthKey + "-" + (last < 10 ? "0" + last : last);
+  }
+  function nextMonthKey(monthKey) {
+    var y = Number(monthKey.slice(0, 4)), m = Number(monthKey.slice(5, 7));
+    var d = new Date(Date.UTC(y, m, 1));
+    var mm = d.getMonth() + 1;
+    return d.getFullYear() + "-" + (mm < 10 ? "0" + mm : mm);
+  }
+  function dueMonthKeys(worker, today) {
+    if (!worker.startDate) return [];
+    var startMonth = monthKeyOf(worker.startDate);
+    var leftMonth = worker.leftDate ? monthKeyOf(worker.leftDate) : null;
+    var out = [], cur = startMonth;
+    while (monthEndISO(cur) <= today) {
+      if (leftMonth && cur > leftMonth) break;
+      out.push(cur);
+      cur = nextMonthKey(cur);
+    }
+    return out;
+  }
+  function rateForMonth(state, worker, monthKey) {
+    var end = monthEndISO(monthKey), best = null;
+    (state.salaryRates || []).forEach(function (r) {
+      if (r.workerId === worker.id && r.effectiveDate <= end && (!best || r.effectiveDate >= best.effectiveDate)) best = r;
+    });
+    return best ? best.amountMinor : (worker.monthlySalaryMinor || 0);
+  }
   function salaryPaidForMonth(state, workerId, monthKey) {
     return state.salaryPayments.some(function (p) { return p.workerId === workerId && p.monthKey === monthKey; });
+  }
+  function salaryStatement(state, workerId, today) {
+    var worker = state.workers.find(function (x) { return x.id === workerId; });
+    if (!worker) return [];
+    var t = today || todayISO();
+    return dueMonthKeys(worker, t).map(function (mk) {
+      var rate = rateForMonth(state, worker, mk);
+      var paid = state.salaryPayments.filter(function (p) { return p.workerId === workerId && p.monthKey === mk; })
+        .reduce(function (a, p) { return a + p.amountMinor; }, 0);
+      return { monthKey: mk, rateMinor: rate, paidMinor: paid, owedMinor: Math.max(0, rate - paid) };
+    });
+  }
+  function salaryTotalOwed(state, workerId, today) {
+    return salaryStatement(state, workerId, today).reduce(function (a, r) { return a + r.owedMinor; }, 0);
   }
   function addWorker(state, o) {
     if (!o.name || !String(o.name).trim()) throw new Error("Worker name is required");
@@ -535,15 +586,26 @@
     state.workers.push({
       id: id, name: String(o.name).trim(), role: o.role || "", phone: o.phone || "",
       monthlySalaryMinor: o.monthlySalaryMinor || 0, startDate: o.startDate || todayISO(),
-      status: o.status || "ACTIVE", notes: o.notes || ""
+      status: o.status || "ACTIVE", notes: o.notes || "", leftDate: o.leftDate || ""
     });
+    if (!state.salaryRates) state.salaryRates = [];
+    state.salaryRates.push({ id: nextId(state), workerId: id, amountMinor: o.monthlySalaryMinor || 0, effectiveDate: state.workers[state.workers.length - 1].startDate });
     log(state, "Worker", id, "CREATE", o.name);
     return id;
   }
   function updateWorker(state, id, patch) {
     var w = state.workers.find(function (x) { return x.id === id; });
     if (!w) throw new Error("Worker not found");
+    var oldSalary = w.monthlySalaryMinor;
     Object.assign(w, patch);
+    if (w.status === "LEFT" && !w.leftDate) w.leftDate = todayISO();
+    if (patch.monthlySalaryMinor !== undefined && patch.monthlySalaryMinor !== oldSalary) {
+      if (!state.salaryRates) state.salaryRates = [];
+      var eff = todayISO();
+      var existing = state.salaryRates.find(function (r) { return r.workerId === id && r.effectiveDate === eff; });
+      if (existing) existing.amountMinor = patch.monthlySalaryMinor;
+      else state.salaryRates.push({ id: nextId(state), workerId: id, amountMinor: patch.monthlySalaryMinor, effectiveDate: eff });
+    }
     log(state, "Worker", id, "UPDATE", w.name);
   }
   function deleteSalaryPayment(state, id) {
@@ -557,6 +619,7 @@
     var w = state.workers.find(function (x) { return x.id === id; });
     if (!w) return;
     state.salaryPayments.filter(function (x) { return x.workerId === id; }).slice().forEach(function (x) { deleteSalaryPayment(state, x.id); });
+    state.salaryRates = (state.salaryRates || []).filter(function (x) { return x.workerId !== id; });
     state.workers = state.workers.filter(function (x) { return x.id !== id; });
     log(state, "Worker", id, "DELETE", w.name);
   }
@@ -565,9 +628,11 @@
     if (!/^\d{4}-\d{2}$/.test(o.monthKey || "")) throw new Error("Month must be in YYYY-MM format");
     var worker = state.workers.find(function (x) { return x.id === o.workerId; });
     if (!worker) throw new Error("Worker not found");
-    if (salaryPaidForMonth(state, o.workerId, o.monthKey)) {
-      throw new Error("Salary already recorded for " + worker.name + " in " + o.monthKey);
-    }
+    var rate = rateForMonth(state, worker, o.monthKey);
+    var alreadyPaid = state.salaryPayments.filter(function (p) { return p.workerId === o.workerId && p.monthKey === o.monthKey; })
+      .reduce(function (a, p) { return a + p.amountMinor; }, 0);
+    if (alreadyPaid >= rate) throw new Error("Salary for " + worker.name + " in " + o.monthKey + " is already fully paid");
+    if (o.amountMinor > rate - alreadyPaid) throw new Error("Payment exceeds the remaining salary for " + o.monthKey);
     var cat = catByKey(state, "EXPENSE", "salaries");
     var expId = addExpense(state, {
       categoryId: cat ? cat.id : 0, amountMinor: o.amountMinor, date: o.date,
@@ -588,10 +653,14 @@
     if (!pay) throw new Error("Salary payment not found");
     if (!(patch.amountMinor > 0)) throw new Error("Amount must be greater than zero");
     if (!/^\d{4}-\d{2}$/.test(patch.monthKey || "")) throw new Error("Month must be in YYYY-MM format");
-    var dup = state.salaryPayments.find(function (x) { return x.id !== id && x.workerId === pay.workerId && x.monthKey === patch.monthKey; });
-    if (dup) throw new Error("Salary already recorded for this worker in " + patch.monthKey);
-    Object.assign(pay, patch);
     var worker = state.workers.find(function (x) { return x.id === pay.workerId; });
+    if (worker) {
+      var rate = rateForMonth(state, worker, patch.monthKey);
+      var paidByOthers = state.salaryPayments.filter(function (x) { return x.id !== id && x.workerId === pay.workerId && x.monthKey === patch.monthKey; })
+        .reduce(function (a, x) { return a + x.amountMinor; }, 0);
+      if (patch.amountMinor > rate - paidByOthers) throw new Error("Payment exceeds the remaining salary for " + patch.monthKey);
+    }
+    Object.assign(pay, patch);
     var desc = "Salary: " + (worker ? worker.name : "Worker") + " (" + pay.monthKey + ")";
     var exp = state.expenses.find(function (x) { return x.id === pay.expenseId; });
     if (exp) { exp.amountMinor = pay.amountMinor; exp.date = pay.date; exp.description = desc; exp.paymentMethod = pay.paymentMethod; exp.notes = pay.notes || ""; }
@@ -743,6 +812,7 @@
     addWorker: addWorker, updateWorker: updateWorker, deleteWorker: deleteWorker,
     recordSalaryPayment: recordSalaryPayment, updateSalaryPayment: updateSalaryPayment,
     deleteSalaryPayment: deleteSalaryPayment, salaryPaidForMonth: salaryPaidForMonth,
+    salaryStatement: salaryStatement, salaryTotalOwed: salaryTotalOwed, rateForMonth: rateForMonth,
     summarize: summarize, buildCsv: buildCsv, csvEscape: csvEscape
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

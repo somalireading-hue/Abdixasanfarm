@@ -103,21 +103,6 @@ fun ExpensesScreen(
                 Column(modifier = Modifier.padding(14.dp)) { BreakdownBars(byCategory, profile) }
             }
         }
-        if (showForm) {
-            item {
-                ExpenseForm(
-                    repo = repo, strings = strings,
-                    categories = expCategories.map { it.id to it.name },
-                    groups = data.groups.map { it.id to "${it.name} (${it.species})" },
-                    cycles = data.cycles.map { it.id to it.cropName },
-                    suppliers = data.suppliers.map { it.name },
-                    editing = editing,
-                    onCancel = { showForm = false; editing = null },
-                    onSaved = { showForm = false; editing = null; error = null; onChanged() },
-                    onError = { error = it }
-                )
-            }
-        }
         item { SectionTitle(strings("expenses") + " (${filtered.size})") }
         if (filtered.isEmpty()) item { EmptyState(strings("no_records")) }
         items(filtered) { exp ->
@@ -134,6 +119,22 @@ fun ExpensesScreen(
             }
         }
         item { Spacer(Modifier.height(24.dp)) }
+    }
+
+    if (showForm) {
+        FormBottomSheet(onDismiss = { showForm = false; editing = null }) {
+            ExpenseForm(
+                repo = repo, strings = strings,
+                categories = expCategories.map { it.id to it.name },
+                groups = data.groups.map { it.id to "${it.name} (${it.species})" },
+                cycles = data.cycles.map { it.id to it.cropName },
+                suppliers = data.suppliers.map { it.name },
+                editing = editing,
+                onCancel = { showForm = false; editing = null },
+                onSaved = { showForm = false; editing = null; error = null; onChanged() },
+                onError = { error = it }
+            )
+        }
     }
 
     deleteTarget?.let { target ->

@@ -33,9 +33,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         AttachmentEntity::class,
         AuditLogEntity::class,
         WorkerEntity::class,
-        SalaryPaymentEntity::class
+        SalaryPaymentEntity::class,
+        WorkerSalaryRateEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class FarmDatabase : RoomDatabase() {
@@ -64,6 +65,7 @@ abstract class FarmDatabase : RoomDatabase() {
     abstract fun auditDao(): AuditDao
     abstract fun workerDao(): WorkerDao
     abstract fun salaryPaymentDao(): SalaryPaymentDao
+    abstract fun workerSalaryRateDao(): WorkerSalaryRateDao
 
     companion object {
         /**
@@ -88,6 +90,26 @@ abstract class FarmDatabase : RoomDatabase() {
             }
         }
 
+
+        /**
+         * v2 -> v3 (salary owed): adds worker.leftEpochDay (0 = still working)
+         * and the worker_salary_rate history table, backfilling one initial
+         * rate per existing worker from their current monthly salary.
+         */
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `worker` ADD COLUMN `leftEpochDay` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `worker_salary_rate` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`workerId` INTEGER NOT NULL, `amountMinor` INTEGER NOT NULL, `effectiveEpochDay` INTEGER NOT NULL)"
+                )
+                db.execSQL(
+                    "INSERT INTO `worker_salary_rate` (`workerId`, `amountMinor`, `effectiveEpochDay`) " +
+                        "SELECT `id`, `monthlySalaryMinor`, `startEpochDay` FROM `worker`"
+                )
+            }
+        }
+
         @Volatile
         private var instance: FarmDatabase? = null
 
@@ -102,7 +124,7 @@ abstract class FarmDatabase : RoomDatabase() {
                     FarmDatabase::class.java,
                     "farmledger.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     // NOTE: no destructive migration fallback — schema changes ship
                     // with explicit migrations so farm history is never wiped.
                     .addCallback(object : Callback() {

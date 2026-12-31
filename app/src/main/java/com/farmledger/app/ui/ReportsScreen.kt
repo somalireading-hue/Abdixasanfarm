@@ -10,10 +10,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -262,12 +266,51 @@ fun ReportsScreen(
     } else Dates.presetRange(preset)
     val report = buildReport(selected, data, repo, range.first, range.second, strings)
     val profile = data.profile
+    val summary = FinanceCalculator.summarize(repo.toLedger(data), range.first, range.second)
 
     LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         item {
             Spacer(Modifier.height(8.dp))
             Text(strings("reports_title"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
+            SectionTitle(strings("key_figures"))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                StatCard(strings("total_additional_inv"), moneyText(summary.additionalInvestmentsMinor, profile), Modifier.weight(1f))
+                StatCard(strings("total_livestock_purchases"), moneyText(summary.livestockPurchasesMinor, profile), Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                StatCard(strings("total_asset_purchases"), moneyText(summary.assetPurchaseValueMinor, profile), Modifier.weight(1f),
+                    sub = "${strings("est_asset_value")}: ${moneyText(summary.estimatedAssetValueMinor, profile)}")
+                StatCard(strings("est_livestock_value"), moneyText(summary.estimatedLivestockValueMinor, profile), Modifier.weight(1f),
+                    sub = "${strings("opening_balance")}: ${moneyText(profile.openingCashMinor, profile)}")
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                StatCard(strings("livestock_sales_t"), moneyText(summary.livestockSalesMinor, profile), Modifier.weight(1f))
+                StatCard(strings("crop_sales_t"), moneyText(summary.cropSalesMinor, profile), Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                StatCard(strings("outstanding_loans"), moneyText(summary.loansOutstandingMinor, profile), Modifier.weight(1f))
+                StatCard(strings("outstanding_receivables"), moneyText(summary.receivablesOutstandingMinor, profile), Modifier.weight(1f))
+            }
+            SectionTitle(strings("income_expenses_chart"))
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    ChartLegend(strings)
+                    MonthlyBarChart(summary.monthly, profile)
+                }
+            }
+            SectionTitle(strings("breakdown") + " — ${strings("total_opex")}")
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp)) { BreakdownBars(summary.expensesByCategory, profile) }
+            }
+            SectionTitle(strings("breakdown") + " — ${strings("total_income")}")
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp)) { BreakdownBars(summary.incomeByCategory, profile) }
+            }
+            Spacer(Modifier.height(10.dp))
             Text(strings("select_report"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(10.dp))
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -321,7 +364,7 @@ fun ReportsScreen(
                     if (report.totalLine.isNotBlank()) append("\n").append(report.totalLine)
                 }
                 Exporters.shareText(context, text, report.title)
-            }, modifier = Modifier.fillMaxWidth()) { Text("📤 " + strings("share_t")) }
+            }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Filled.Share, contentDescription = null); Spacer(Modifier.width(6.dp)); Text(strings("share_t")) }
             Spacer(Modifier.height(12.dp))
             Text(report.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             if (report.totalLine.isNotBlank()) {
