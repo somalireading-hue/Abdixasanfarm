@@ -81,6 +81,23 @@ jobs:
           grep -h "<failure" app/build/test-results/testDebugUnitTest/*.xml 2>/dev/null | head -n 10 | while IFS= read -r line; do echo "::error::TESTFAILXML $line"; done
           true
 
+      - name: Surface unit-test failures from XML
+        if: failure()
+        run: |
+          python3 - <<'PYEOF'
+          import glob, xml.etree.ElementTree as ET
+          for path in glob.glob("app/build/test-results/testDebugUnitTest/*.xml"):
+              try:
+                  tree = ET.parse(path)
+              except Exception as e:
+                  print(f"::error::XML parse failed {path}: {e}")
+                  continue
+              for tc in tree.iter("testcase"):
+                  for fail in list(tc.iter("failure")) + list(tc.iter("error")):
+                      print(f"::error::TESTCASE {tc.get('classname')}#{tc.get('name')} :: {fail.get('message')}")
+          PYEOF
+          true
+
       - name: Build debug APK
         run: |
           set -o pipefail
