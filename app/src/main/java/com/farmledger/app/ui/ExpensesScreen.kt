@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -190,6 +191,8 @@ private fun ExpenseForm(
     var photo by remember(editing?.id) { mutableStateOf(editing?.receiptPath ?: "") }
     var notes by remember(editing?.id) { mutableStateOf(editing?.notes ?: "") }
     var invRows by remember(editing?.id) { mutableStateOf<List<ExpenseInvRow>>(emptyList()) }
+    var addToInv by remember(editing?.id) { mutableStateOf(false) }
+    var step by remember(editing?.id) { mutableStateOf(1) }
     var newCategory by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     val selectedCat = categories.firstOrNull { it.first == categoryId }?.second ?: ""
@@ -198,6 +201,7 @@ private fun ExpenseForm(
 
     Card(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (step == 1) {
             Text(if (editing == null) strings("record_expense") else strings("edit"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             LabeledField(description, { description = it }, strings("description"))
             DropdownField(strings("expense_cat"), selectedCat, categories.map { it.first.toString() to it.second }) { categoryId = it.toLongOrNull() ?: 0L }
@@ -224,26 +228,11 @@ private fun ExpenseForm(
             DropdownField(strings("linked_cycle"), selectedCycle, listOf("0" to strings("no_link")) + cycles.map { it.first.toString() to it.second }) { cycleId = it.toLongOrNull() ?: 0L }
             PhotoField(photo, { photo = it }, strings)
             LabeledField(notes, { notes = it }, strings("notes"), singleLine = false)
-            if (editing == null) {
-                Text(strings("exp_inv_title"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                Text(strings("exp_inv_hint"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                invRows.forEach { row ->
-                    ExpenseInvRowEditor(
-                        strings, row, inventory,
-                        onChange = { updated ->
-                            invRows = invRows.map { if (it.key == row.key) updated else it }
-                        },
-                        onRemove = { invRows = invRows.filter { it.key != row.key } }
-                    )
-                }
-                OutlinedButton(onClick = { invRows = invRows + ExpenseInvRow() }, modifier = Modifier.fillMaxWidth()) {
-                    Text(strings("inv_add_row"))
-                }
             }
-            FormActions(strings, saving, onCancel, {
+            fun doSave() {
                 val minor = Money.parseToMinor(amount)
                 val day = Dates.parse(dateText)
-                if (minor == null || minor <= 0 || day == null) { onError(strings("amount_required") + " " + strings("date_required")); return@FormActions }
+                if (minor == null || minor <= 0 || day == null) { onError(strings("amount_required") + " " + strings("date_required")); return }
                 // Validate inventory rows before saving anything.
                 val parsedRows = mutableListOf<Triple<ExpenseInvRow, Double, Long>>()
                 if (editing == null) {
@@ -251,10 +240,10 @@ private fun ExpenseForm(
                         val qText = row.qty.replace(",", ".").trim()
                         if (qText.isBlank()) continue
                         val q = qText.toDoubleOrNull()
-                        if (q == null || q <= 0.0) { onError(strings("quantity")); return@FormActions }
-                        if (row.itemId == 0L && row.name.isBlank()) { onError(strings("inv_name")); return@FormActions }
+                        if (q == null || q <= 0.0) { onError(strings("quantity")); return }
+                        if (row.itemId == 0L && row.name.isBlank()) { onError(strings("inv_name")); return }
                         val c = if (row.unitCost.isBlank()) 0L else Money.parseToMinor(row.unitCost)
-                        if (c == null) { onError(strings("inv_unit_cost")); return@FormActions }
+                        if (c == null) { onError(strings("inv_unit_cost")); return }
                         parsedRows.add(Triple(row, q, c))
                     }
                 }
@@ -288,7 +277,42 @@ private fun ExpenseForm(
                         saving = false; onSaved()
                     } catch (e: Exception) { saving = false; onError(e.message ?: "Error") }
                 }
-            })
+            }
+            if (step == 1) {
+                if (editing == null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = addToInv, onCheckedChange = { addToInv = it })
+                        Text(strings("exp_inv_title"))
+                    }
+                }
+                FormActions(strings, saving, onCancel, onSave = {
+                    if (editing == null && addToInv) step = 2 else doSave()
+                }, saveLabel = if (editing == null && addToInv) strings("exp_inv_continue") else null)
+            } else {
+                Text(strings("exp_inv_title"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text(strings("exp_inv_hint"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                invRows.forEach { row ->
+                    ExpenseInvRowEditor(
+                        strings, row, inventory,
+                        onChange = { updated ->
+                            invRows = invRows.map { if (it.key == row.key) updated else it }
+                        },
+                        onRemove = { invRows = invRows.filter { it.key != row.key } }
+                    )
+                }
+                OutlinedButton(onClick = { invRows = invRows + ExpenseInvRow() }, modifier = Modifier.fillMaxWidth()) {
+                    Text(strings("inv_add_row"))
+                }
+                Row(modifier = Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { step = 1 }, modifier = Modifier.weight(1f), enabled = !saving) {
+                        Text(strings("back"))
+                    }
+                    Button(onClick = { doSave() }, modifier = Modifier.weight(1f), enabled = !saving) {
+                        Text(strings("save"))
+                    }
+                }
+            }
+
         }
     }
 }
