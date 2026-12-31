@@ -194,28 +194,35 @@ class RepositoryRoomTest {
     }
 
     @Test
-    fun initialFarmDataSeed() = runBlocking {
+    fun seedWorkersAndRates() = runBlocking {
         assertTrue(repo.seedInitialFarmDataIfNeeded())
         assertTrue(!repo.seedInitialFarmDataIfNeeded()) // one-time only
-
         val data = repo.loadAll()
         assertEquals(4, data.workers.size)
+        assertEquals(4, data.salaryRates.size)
+        assertTrue(data.workers.any { it.phone == "0634539291" && it.monthlySalaryMinor == 20_000L })
+        assertTrue(data.workers.count { it.monthlySalaryMinor == 10_000L } == 3)
+    }
+
+    @Test
+    fun seedMoneyRecords() = runBlocking {
+        assertTrue(repo.seedInitialFarmDataIfNeeded())
+        val data = repo.loadAll()
         assertEquals(304_400L, data.investments.sumOf { it.amountMinor })
-        assertEquals(3_100L + 96_000L, data.expenses.sumOf { it.amountMinor })
+        assertEquals(99_100L, data.expenses.sumOf { it.amountMinor })
         assertEquals(1, data.loans.size)
         assertEquals(132_400L, data.loans.first().principalMinor)
-        assertEquals(4, data.salaryRates.size)
+    }
 
-        // Cash: +$1,324 shop-account loan -$3,044 solar -$991 maintenance = -$2,710.
-        // Evaluate as of 2026-12-31 explicitly (not the runner's today).
+    @Test
+    fun seedCashLoansAndOwed() = runBlocking {
+        assertTrue(repo.seedInitialFarmDataIfNeeded())
+        val data = repo.loadAll()
         val evalDay = java.time.LocalDate.of(2026, 12, 31).toEpochDay()
         val summary = FinanceCalculator.summarize(repo.toLedger(data), null, evalDay)
         assertEquals(-271_000L, summary.cashBalanceMinor)
         assertEquals(132_400L, summary.loansOutstandingMinor)
         assertEquals(99_100L, summary.operatingExpensesMinor)
-
-        // On 2026-12-31 December salaries are due (Saleebaan $200 + 3 x $100),
-        // owed but not yet paid, so cash above is unaffected by the $500 owed.
         val totalOwed = data.workers.sumOf { w ->
             com.farmledger.app.domain.SalaryCalculator.totalOwed(repo.salaryStatement(w, evalDay))
         }
