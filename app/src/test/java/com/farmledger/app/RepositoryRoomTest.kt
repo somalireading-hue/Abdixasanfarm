@@ -318,6 +318,27 @@ class RepositoryRoomTest {
         assertEquals(0L, inv.assetId)
         assertEquals(0, data.assets.count { it.investmentId == invId })
     }
+
+    @Test
+    fun seedBatch2AddsDecemberExpensesOnce() = runBlocking {
+        assertTrue(repo.seedDecember2026Batch2IfNeeded())
+        var data = repo.loadAll()
+        // 7 tractor + 3 farm expenses = $669 total added.
+        assertEquals(10, data.expenses.size)
+        assertEquals(66_900L, data.expenses.sumOf { it.amountMinor })
+        // The worksheet $960 engine-parts line must NOT be duplicated here:
+        // it is the Aadan purchase already seeded in batch 1.
+        assertEquals(0, data.expenses.count { it.amountMinor == 96_000L })
+        val evalDay = java.time.LocalDate.of(2026, 12, 31).toEpochDay()
+        val summary = FinanceCalculator.summarize(repo.toLedger(data), null, evalDay)
+        assertEquals(-66_900L, summary.cashBalanceMinor)
+        assertEquals(66_900L, summary.operatingExpensesMinor)
+        // Idempotent: a second run adds nothing.
+        assertTrue(!repo.seedDecember2026Batch2IfNeeded())
+        data = repo.loadAll()
+        assertEquals(10, data.expenses.size)
+    }
 }
+
 
 

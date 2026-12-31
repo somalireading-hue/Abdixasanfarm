@@ -1418,6 +1418,99 @@ class FarmRepository(
         return true
     }
 
+    /**
+     * One-time second batch (added 2027-01-01): December 2026 tractor and
+     * farm expenses from the user's receipts and worksheet. Guarded by the
+     * "initial_data_batch2_v1" setting plus receipt-number markers in the
+     * notes, so it can never double-add. The worksheet's $960 engine-parts
+     * line is intentionally NOT added again — it is the same purchase
+     * already recorded from the Aadan credit voucher in the first batch.
+     */
+    suspend fun seedDecember2026Batch2IfNeeded(): Boolean {
+        if (getSetting("initial_data_batch2_v1", "") == "1") return false
+        val existing = expenseDao.all()
+        val alreadySeeded = existing.any { it.notes.contains("#2293") } &&
+            existing.any { it.notes.contains("#473") }
+        if (alreadySeeded) {
+            setSetting("initial_data_batch2_v1", "1")
+            return false
+        }
+        fun day(y: Int, m: Int, d: Int): Long = java.time.LocalDate.of(y, m, d).toEpochDay()
+        val cats = categoryDao.allActive()
+        fun catId(key: String): Long = cats.firstOrNull { it.systemKey == key }?.id ?: 0L
+        val repairs = catId("repairs")
+        val pesticides = catId("pesticides")
+        val construction = catId("construction")
+
+        // Tractor — from receipts.
+        addExpense(
+            categoryId = repairs, amountMinor = 2_000L, epochDay = day(2026, 12, 1),
+            description = "Tractor lamps (Indho 12V MF) x2", paymentMethod = "Credit",
+            supplier = "Auto Spare Parts, Borama", livestockGroupId = 0L, cropCycleId = 0L, receiptPath = "",
+            notes = "Credit voucher #2293: 2 x $10. Date partly covered on voucher; recorded as 1/12/2026."
+        )
+        addExpense(
+            categoryId = repairs, amountMinor = 3_800L, epochDay = day(2026, 12, 13),
+            description = "Petromin engine oil x2", paymentMethod = "Cash",
+            supplier = "Al-Madiina Spare Parts", livestockGroupId = 0L, cropCycleId = 0L, receiptPath = "",
+            notes = "Sales voucher #2190: 2 x $19."
+        )
+        addExpense(
+            categoryId = repairs, amountMinor = 1_300L, epochDay = day(2026, 12, 20),
+            description = "Tractor tyre tube 900.20 FIRI x1", paymentMethod = "Cash",
+            supplier = "Camir General Trading 2, Borama", livestockGroupId = 0L, cropCycleId = 0L, receiptPath = "",
+            notes = "Sales receipt #48911: 1 x $13.00."
+        )
+        addExpense(
+            categoryId = repairs, amountMinor = 2_600L, epochDay = day(2026, 12, 21),
+            description = "Tractor tyre tubes 900/20 x2", paymentMethod = "Cash",
+            supplier = "Camir General Trading 2, Borama", livestockGroupId = 0L, cropCycleId = 0L, receiptPath = "",
+            notes = "Sales receipt #50296: 2 x $13.00."
+        )
+        // Tractor — from the handwritten worksheet (no dates on it; 31/12 used).
+        addExpense(
+            categoryId = repairs, amountMinor = 40_000L, epochDay = day(2026, 12, 31),
+            description = "Tractor engine", paymentMethod = "Cash",
+            supplier = "", livestockGroupId = 0L, cropCycleId = 0L, receiptPath = "",
+            notes = "Tractor worksheet (Kharashka Cagafta): engine $400 (paid $250 + $100 + $50). No date on worksheet \u2014 edit date if needed."
+        )
+        addExpense(
+            categoryId = repairs, amountMinor = 2_300L, epochDay = day(2026, 12, 31),
+            description = "Tractor tank and cap", paymentMethod = "Cash",
+            supplier = "", livestockGroupId = 0L, cropCycleId = 0L, receiptPath = "",
+            notes = "Tractor worksheet: tank $20 + tank cap $3."
+        )
+        addExpense(
+            categoryId = repairs, amountMinor = 1_500L, epochDay = day(2026, 12, 31),
+            description = "Dayib (tractor worksheet item)", paymentMethod = "Cash",
+            supplier = "", livestockGroupId = 0L, cropCycleId = 0L, receiptPath = "",
+            notes = "Tractor worksheet item listed as 'dayib' $15 \u2014 rename in the app if needed."
+        )
+
+        // Farm.
+        addExpense(
+            categoryId = construction, amountMinor = 1_600L, epochDay = day(2026, 12, 1),
+            description = "Paint and brushes", paymentMethod = "Cash",
+            supplier = "Building Material, Borama", livestockGroupId = 0L, cropCycleId = 0L, receiptPath = "",
+            notes = "Cash voucher #89714: Raas Galan $14 + brush $1 + brush (red) $1. Date partly covered; recorded as 1/12/2026."
+        )
+        addExpense(
+            categoryId = pesticides, amountMinor = 9_200L, epochDay = day(2026, 12, 28),
+            description = "Plant chemicals", paymentMethod = "Cash",
+            supplier = "Harwa Agricultural Inputs Supply Center, Borama", livestockGroupId = 0L, cropCycleId = 0L, receiptPath = "",
+            notes = "Voucher #473, 2 of each: NimoBocide $60, Dekmanlaren $16, Malaten $16 = $92. Voucher also notes '+ $69 Baqi Hare' (total $161) \u2014 the $69 is NOT recorded here."
+        )
+        addExpense(
+            categoryId = pesticides, amountMinor = 2_600L, epochDay = day(2026, 12, 28),
+            description = "Plant treatments", paymentMethod = "Cash",
+            supplier = "Harwa Agricultural Inputs Supply Center, Borama", livestockGroupId = 0L, cropCycleId = 0L, receiptPath = "",
+            notes = "Voucher #474: Ridomel $10 + MaGafe $6 + Profit $10 = $26 (names as written on voucher)."
+        )
+
+        setSetting("initial_data_batch2_v1", "1")
+        return true
+    }
+
     // ------------------------------------------------------------ backup/restore
     /**
      * Backup = the complete SQLite database file, Base64-wrapped in a small

@@ -168,6 +168,21 @@ this repository by CI on every push.
   Expense form (shared row editor), so purchased items can go straight
   into stock when investing too.
 
+## Phase 9 additions (2027-01-01 December 2026 receipts batch)
+
+- `seedDecember2026Batch2IfNeeded`: one-time guarded seed (setting flag +
+  receipt-number markers in notes) adding 10 expenses totalling $669 —
+  tractor $535 (lamps $20 credit voucher #2293 1/12, Petromin oil $38
+  #2190 13/12, tyre tubes $13 #48911 20/12 and $26 #50296 21/12, engine
+  $400, tank+cap $23, Dayib $15 from the worksheet) and farm $134 (paint
+  and brushes $16 #89714 1/12, plant chemicals $92 #473 28/12, plant
+  treatments $26 #474 28/12). The worksheet's $960 engine-parts line is
+  deliberately not re-added (same purchase as the batch-1 Aadan expense),
+  and the Harwa voucher's "+$69 Baqi Hare" is not recorded (may be an
+  amount still owed — flagged to the user). Covered by
+  `RepositoryRoomTest.seedBatch2AddsDecemberExpensesOnce` (totals,
+  exclusion of $960, cash effect, idempotency).
+
 ## Known limitations (documented, not hidden)
 
 - The APK is a **debug-signed** build (personal use). For Google Play or a

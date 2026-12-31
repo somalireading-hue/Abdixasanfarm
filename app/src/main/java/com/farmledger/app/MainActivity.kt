@@ -380,9 +380,12 @@ private fun FarmLedgerBody(
 
     // One-time initial farm records (solar investment, tractor maintenance,
     // workers) seeded on first use of an empty database; see Repository.
+    // Batch 2 (December 2026 receipts) is likewise seeded exactly once.
     LaunchedEffect(Unit) {
         val seeded = withContext(Dispatchers.IO) {
-            runCatching { repo.seedInitialFarmDataIfNeeded() }.getOrDefault(false)
+            val first = runCatching { repo.seedInitialFarmDataIfNeeded() }.getOrDefault(false)
+            val second = runCatching { repo.seedDecember2026Batch2IfNeeded() }.getOrDefault(false)
+            first || second
         }
         if (seeded) refreshKey++
     }
