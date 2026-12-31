@@ -78,6 +78,7 @@ jobs:
             tail -n 25 "$LOG" | while IFS= read -r line; do echo "::error::$line"; done
           fi
           grep -h -o 'message="[^"]*"' app/build/test-results/testDebugUnitTest/*.xml 2>/dev/null | head -n 20 | while IFS= read -r line; do echo "::error::TESTFAIL $line"; done
+          grep -h "<failure" app/build/test-results/testDebugUnitTest/*.xml 2>/dev/null | head -n 10 | while IFS= read -r line; do echo "::error::TESTFAILXML $line"; done
           true
 
       - name: Build debug APK
