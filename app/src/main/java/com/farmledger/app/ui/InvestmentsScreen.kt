@@ -204,6 +204,7 @@ fun InvestmentsScreen(
             InvestmentForm(
                 repo = repo, strings = strings, profile = profile,
                 categories = invCategories.map { it.id to it.name },
+                assets = data.assets,
                 editing = editing,
                 onCancel = { showForm = false; editing = null },
                 onSaved = {
@@ -238,6 +239,7 @@ private fun InvestmentForm(
     strings: UiStrings,
     profile: com.farmledger.app.data.FarmProfileEntity,
     categories: List<Pair<Long, String>>,
+    assets: List<com.farmledger.app.data.FarmAssetEntity>,
     editing: InvestmentEntity?,
     onCancel: () -> Unit,
     onSaved: () -> Unit,
@@ -254,8 +256,9 @@ private fun InvestmentForm(
     var photo by remember(editing?.id) { mutableStateOf(editing?.receiptPath ?: "") }
     var notes by remember(editing?.id) { mutableStateOf(editing?.notes ?: "") }
     var createsAsset by remember(editing?.id) { mutableStateOf(editing?.createsAsset ?: false) }
-    var assetName by remember(editing?.id) { mutableStateOf("") }
-    var assetCategory by remember(editing?.id) { mutableStateOf("") }
+    val linkedAsset = editing?.takeIf { it.assetId != 0L }?.let { e -> assets.firstOrNull { it.id == e.assetId } }
+    var assetName by remember(editing?.id) { mutableStateOf(linkedAsset?.name ?: editing?.name ?: "") }
+    var assetCategory by remember(editing?.id) { mutableStateOf(linkedAsset?.category ?: "") }
     var newCategory by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     var amountError by remember { mutableStateOf(false) }
@@ -296,7 +299,7 @@ private fun InvestmentForm(
                 Checkbox(checked = createsAsset, onCheckedChange = { createsAsset = it })
                 Text(strings("create_asset_too"))
             }
-            if (createsAsset && editing == null) {
+            if (createsAsset) {
                 LabeledField(assetName, { assetName = it }, strings("asset_name"))
                 LabeledField(assetCategory, { assetCategory = it }, strings("asset_category_f"))
             }
@@ -329,7 +332,10 @@ private fun InvestmentForm(
                                         amountMinor = minor!!, epochDay = day!!, description = description.trim(),
                                         supplier = supplier.trim(), paymentMethod = method, receiptPath = photo,
                                         notes = notes.trim()
-                                    )
+                                    ),
+                                    createsAsset = createsAsset,
+                                    assetName = assetName,
+                                    assetCategory = assetCategory.ifBlank { selectedCatName }
                                 )
                             }
                         }

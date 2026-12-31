@@ -139,6 +139,22 @@ this repository by CI on every push.
   the adaptive launcher icon at all densities.
 - EN/SO string parity re-checked (325 keys each). Existing tests unchanged.
 
+## Phase 7 fixes (2027-01-01 backup picker, asset toggle, expense→inventory)
+
+- **Backup export/restore now use the Android file picker** (SAF
+  CreateDocument/OpenDocument, i.e. My Files) instead of the share sheet:
+  users choose where the backup is saved and which file to restore.
+- **"Also add as a farm asset" now works when editing an investment:**
+  `updateInvestment` takes the checkbox state and creates/updates/deletes
+  the linked asset accordingly (previously the edit path silently ignored
+  the checkbox). Covered by `RepositoryRoomTest.updateInvestmentAssetToggle`.
+- **Expense → Inventory:** the new-expense form has optional per-item rows
+  (existing item or new item, quantity, unit cost); saving the expense also
+  adds those quantities to stock (IN movements / new items), dated as the
+  expense. Rows are validated before anything is saved; the section is
+  hidden when editing an expense so stock is never added twice.
+- EN/SO parity re-checked (329 keys each).
+
 ## Known limitations (documented, not hidden)
 
 - The APK is a **debug-signed** build (personal use). For Google Play or a

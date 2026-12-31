@@ -17,11 +17,13 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -32,8 +34,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.farmledger.app.data.ExpenseEntity
+import com.farmledger.app.data.InventoryItemEntity
+import com.farmledger.app.data.InventoryMovementEntity
 import com.farmledger.app.data.FarmRepository
 import com.farmledger.app.domain.Dates
 import com.farmledger.app.domain.Money
@@ -138,6 +143,7 @@ fun ExpensesScreen(
                 groups = data.groups.map { it.id to "${it.name} (${it.species})" },
                 cycles = data.cycles.map { it.id to it.cropName },
                 suppliers = data.suppliers.map { it.name },
+                inventory = data.inventoryItems,
                 editing = editing,
                 onCancel = { showForm = false; editing = null },
                 onSaved = { showForm = false; editing = null; error = null; onChanged() },
@@ -166,6 +172,7 @@ private fun ExpenseForm(
     groups: List<Pair<Long, String>>,
     cycles: List<Pair<Long, String>>,
     suppliers: List<String>,
+    inventory: List<InventoryItemEntity>,
     editing: ExpenseEntity?,
     onCancel: () -> Unit,
     onSaved: () -> Unit,
@@ -182,6 +189,7 @@ private fun ExpenseForm(
     var cycleId by remember(editing?.id) { mutableStateOf(editing?.cropCycleId ?: 0L) }
     var photo by remember(editing?.id) { mutableStateOf(editing?.receiptPath ?: "") }
     var notes by remember(editing?.id) { mutableStateOf(editing?.notes ?: "") }
+    var invRows by remember(editing?.id) { mutableStateOf<List<ExpenseInvRow>>(emptyList()) }
     var newCategory by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     val selectedCat = categories.firstOrNull { it.first == categoryId }?.second ?: ""
@@ -216,10 +224,40 @@ private fun ExpenseForm(
             DropdownField(strings("linked_cycle"), selectedCycle, listOf("0" to strings("no_link")) + cycles.map { it.first.toString() to it.second }) { cycleId = it.toLongOrNull() ?: 0L }
             PhotoField(photo, { photo = it }, strings)
             LabeledField(notes, { notes = it }, strings("notes"), singleLine = false)
+            if (editing == null) {
+                Text(strings("exp_inv_title"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                Text(strings("exp_inv_hint"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                invRows.forEach { row ->
+                    ExpenseInvRowEditor(
+                        strings, row, inventory,
+                        onChange = { updated ->
+                            invRows = invRows.map { if (it.key == row.key) updated else it }
+                        },
+                        onRemove = { invRows = invRows.filter { it.key != row.key } }
+                    )
+                }
+                OutlinedButton(onClick = { invRows = invRows + ExpenseInvRow() }, modifier = Modifier.fillMaxWidth()) {
+                    Text(strings("inv_add_row"))
+                }
+            }
             FormActions(strings, saving, onCancel, {
                 val minor = Money.parseToMinor(amount)
                 val day = Dates.parse(dateText)
                 if (minor == null || minor <= 0 || day == null) { onError(strings("amount_required") + " " + strings("date_required")); return@FormActions }
+                // Validate inventory rows before saving anything.
+                val parsedRows = mutableListOf<Triple<ExpenseInvRow, Double, Long>>()
+                if (editing == null) {
+                    for (row in invRows) {
+                        val qText = row.qty.replace(",", ".").trim()
+                        if (qText.isBlank()) continue
+                        val q = qText.toDoubleOrNull()
+                        if (q == null || q <= 0.0) { onError(strings("quantity")); return@FormActions }
+                        if (row.itemId == 0L && row.name.isBlank()) { onError(strings("inv_name")); return@FormActions }
+                        val c = if (row.unitCost.isBlank()) 0L else Money.parseToMinor(row.unitCost)
+                        if (c == null) { onError(strings("inv_unit_cost")); return@FormActions }
+                        parsedRows.add(Triple(row, q, c))
+                    }
+                }
                 saving = true
                 scope.launch {
                     try {
@@ -227,6 +265,21 @@ private fun ExpenseForm(
                             if (editing == null) {
                                 val id = repo.addExpense(categoryId, minor, day, description.trim(), method, supplier.trim(), groupId, cycleId, photo, notes.trim())
                                 repo.rememberSupplier(supplier)
+                                for ((row, q, c) in parsedRows) {
+                                    if (row.itemId > 0L) {
+                                        repo.addInventoryMovement(
+                                            InventoryMovementEntity(itemId = row.itemId, type = "IN", quantity = q, unitCostMinor = c, epochDay = day)
+                                        )
+                                    } else {
+                                        repo.addInventoryItem(
+                                            InventoryItemEntity(
+                                                name = row.name.trim(), kind = row.kind,
+                                                unit = row.unit.trim().ifBlank { "piece" }, unitCostMinor = c
+                                            ),
+                                            openingQuantity = q, epochDay = day
+                                        )
+                                    }
+                                }
                                 id
                             } else {
                                 repo.updateExpense(editing.copy(categoryId = categoryId, amountMinor = minor, epochDay = day, description = description.trim(), paymentMethod = method, supplier = supplier.trim(), livestockGroupId = groupId, cropCycleId = cycleId, receiptPath = photo, notes = notes.trim()))
@@ -236,6 +289,71 @@ private fun ExpenseForm(
                     } catch (e: Exception) { saving = false; onError(e.message ?: "Error") }
                 }
             })
+        }
+    }
+}
+
+/** One optional "add to inventory" row inside the new-expense form. */
+private data class ExpenseInvRow(
+    val key: Long = System.nanoTime(),
+    val itemId: Long = 0L,
+    val name: String = "",
+    val kind: String = "CONSUMABLE",
+    val unit: String = "",
+    val qty: String = "",
+    val unitCost: String = ""
+)
+
+@Composable
+private fun ExpenseInvRowEditor(
+    strings: UiStrings,
+    row: ExpenseInvRow,
+    inventory: List<InventoryItemEntity>,
+    onChange: (ExpenseInvRow) -> Unit,
+    onRemove: () -> Unit
+) {
+    val existing = inventory.firstOrNull { it.id == row.itemId }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            DropdownField(
+                label = strings("inv_name"),
+                selectedText = existing?.name ?: row.name.ifBlank { strings("inv_new_item") },
+                options = listOf("0" to strings("inv_new_item")) + inventory.map { it.id.toString() to it.name }
+            ) { idText ->
+                val id = idText.toLongOrNull() ?: 0L
+                onChange(row.copy(itemId = id, name = if (id == 0L) row.name else ""))
+            }
+            if (existing != null) {
+                val qText = if (existing.quantity == existing.quantity.toLong().toDouble())
+                    existing.quantity.toLong().toString() else existing.quantity.toString()
+                Text(
+                    "${strings("inv_unit")}: ${existing.unit}  ·  ${strings("inv_qty_on_hand")}: $qText ${existing.unit}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                LabeledField(row.name, { onChange(row.copy(name = it)) }, strings("inv_name"))
+                ChoiceRow(
+                    listOf(strings("inv_consumable"), strings("inv_durable")),
+                    if (row.kind == "DURABLE") strings("inv_durable") else strings("inv_consumable"),
+                    { onChange(row.copy(kind = if (it == strings("inv_durable")) "DURABLE" else "CONSUMABLE")) }
+                )
+                LabeledField(row.unit, { onChange(row.copy(unit = it)) }, strings("inv_unit"))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LabeledField(
+                    row.qty, { onChange(row.copy(qty = it.filter { c -> c.isDigit() || c == '.' || c == ',' })) },
+                    strings("quantity"), modifier = Modifier.weight(1f), keyboardType = KeyboardType.Decimal
+                )
+                MoneyField(
+                    row.unitCost, { onChange(row.copy(unitCost = it)) },
+                    strings("inv_unit_cost"), modifier = Modifier.weight(1f)
+                )
+            }
+            TextButton(onClick = onRemove) { Text("✕  " + strings("delete")) }
         }
     }
 }

@@ -28,10 +28,12 @@ the web version is a companion with identical calculations.
 Your records live in the app's private SQLite database on the phone.
 Protect them:
 
-1. **Settings → Export backup file.** FarmLedger creates
-   `FarmLedger_Backup_YYYYMMDD_HHMMSS.farmledger-backup.json` containing
-   your complete database, and opens the Android share sheet.
-2. Save/share it somewhere safe: Google Drive, email to yourself, WhatsApp
+1. **Settings → Export backup file.** The system file picker (My Files)
+   opens: choose the folder (e.g. Download or Documents) and tap Save.
+   The file is named `FarmLedger_Backup_YYYYMMDD_HHMMSS.farmledger-backup.json`
+   and contains your complete database.
+2. Keep it somewhere safe: a folder on the phone, Google Drive, email to
+   yourself, WhatsApp
    to yourself, USB stick, SD card. **Keep at least one copy off the phone.**
 
 Do this regularly (e.g. monthly) and before changing phones.
@@ -39,7 +41,8 @@ Do this regularly (e.g. monthly) and before changing phones.
 ## Restore (Android app)
 
 1. Get the backup file onto the phone.
-2. **Settings → Restore from backup**, choose the file.
+2. **Settings → Restore from backup**: the file picker (My Files) opens —
+   browse to the backup file and tap it.
 3. FarmLedger validates the file, replaces the database and restarts.
    All records, categories, PIN-independent data (re-set your PIN if the
    backup came from another phone) are restored exactly as exported.

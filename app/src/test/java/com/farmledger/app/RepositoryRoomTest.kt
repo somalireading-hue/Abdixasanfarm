@@ -279,5 +279,45 @@ class RepositoryRoomTest {
         assertTrue(data.inventoryMovements.none { it.itemId == shovelId })
         assertEquals(1, data.inventoryItems.size)
     }
+
+    @Test
+    fun updateInvestmentAssetToggle() = runBlocking {
+        val invId = repo.addInvestment("Borehole pump", 0L, "Equipment", 500_000L, today, "", "Shop", "Cash", "", "", false, "", "")
+        var data = repo.loadAll()
+        var inv = data.investments.single { it.id == invId }
+        assertEquals(0L, inv.assetId)
+
+        // Switch "also add as farm asset" ON while editing -> asset created + linked.
+        repo.updateInvestment(
+            inv.copy(name = "Borehole pump v2", amountMinor = 550_000L),
+            createsAsset = true, assetName = "Borehole pump v2", assetCategory = "Equipment"
+        )
+        data = repo.loadAll()
+        inv = data.investments.single { it.id == invId }
+        assertTrue(inv.createsAsset)
+        assertTrue(inv.assetId > 0)
+        var asset = data.assets.single { it.id == inv.assetId }
+        assertEquals(550_000L, asset.purchaseCostMinor)
+        assertEquals(invId, asset.investmentId)
+
+        // Edit again while ON with a new amount -> same asset updated, no duplicate.
+        repo.updateInvestment(
+            inv.copy(amountMinor = 600_000L),
+            createsAsset = true, assetName = "Borehole pump v2", assetCategory = "Equipment"
+        )
+        data = repo.loadAll()
+        assertEquals(1, data.assets.count { it.investmentId == invId })
+        asset = data.assets.single { it.id == inv.assetId }
+        assertEquals(600_000L, asset.purchaseCostMinor)
+
+        // Switch OFF -> linked asset deleted, flags cleared.
+        repo.updateInvestment(inv, createsAsset = false, assetName = "", assetCategory = "")
+        data = repo.loadAll()
+        inv = data.investments.single { it.id == invId }
+        assertTrue(!inv.createsAsset)
+        assertEquals(0L, inv.assetId)
+        assertEquals(0, data.assets.count { it.investmentId == invId })
+    }
 }
+
 

@@ -108,7 +108,25 @@ fun SettingsScreen(
     var confirmErase by remember { mutableStateOf(false) }
     var restoreBusy by remember { mutableStateOf(false) }
 
-    val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+    val backupCreateLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                try {
+                    val json = withContext(Dispatchers.IO) { repo.exportBackupJson() }
+                    withContext(Dispatchers.IO) {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(json.toByteArray(Charsets.UTF_8))
+                        } ?: throw IllegalArgumentException("Could not write file")
+                    }
+                    info = strings("backup_saved")
+                } catch (e: Exception) { error = e.message }
+            }
+        }
+    }
+
+    val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             restoreBusy = true
             scope.launch {
@@ -384,19 +402,10 @@ fun SettingsScreen(
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(strings("backup_saved"), style = MaterialTheme.typography.bodySmall)
                     Button(onClick = {
-                        scope.launch {
-                            try {
-                                val json = withContext(Dispatchers.IO) { repo.exportBackupJson() }
-                                val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-                                val file = withContext(Dispatchers.IO) {
-                                    Exporters.writeTextFile(context, "FarmLedger_Backup_$stamp.farmledger-backup.json", json)
-                                }
-                                Exporters.shareFile(context, file, "application/json", "FarmLedger backup")
-                                info = strings("backup_saved")
-                            } catch (e: Exception) { error = e.message }
-                        }
+                        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                        backupCreateLauncher.launch("FarmLedger_Backup_$stamp.farmledger-backup.json")
                     }, modifier = Modifier.fillMaxWidth()) { Text(strings("export_backup")) }
-                    OutlinedButton(onClick = { restoreLauncher.launch("*/*") }, modifier = Modifier.fillMaxWidth(), enabled = !restoreBusy) {
+                    OutlinedButton(onClick = { restoreLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }, modifier = Modifier.fillMaxWidth(), enabled = !restoreBusy) {
                         Text(strings("restore_backup"))
                     }
                     Text(strings("restore_done"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

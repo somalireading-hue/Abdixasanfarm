@@ -380,11 +380,53 @@ class FarmRepository(
         invId
     }
 
-    suspend fun updateInvestment(item: InvestmentEntity) = inTx {
+    /**
+     * Updates an investment and its ledger transaction, and applies the
+     * "also add as a farm asset" choice: creates the linked asset when newly
+     * switched on, updates it while on, and deletes it when switched off.
+     */
+    suspend fun updateInvestment(
+        item: InvestmentEntity,
+        createsAsset: Boolean,
+        assetName: String,
+        assetCategory: String
+    ) = inTx {
         val before = investmentDao.byId(item.id) ?: throw IllegalArgumentException("Investment not found")
         require(item.amountMinor > 0) { "Amount must be greater than zero" }
         val cat = if (item.categoryId != 0L) categoryById(item.categoryId) else null
-        val updated = item.copy(categoryName = cat?.name ?: item.categoryName)
+        var updated = item.copy(categoryName = cat?.name ?: item.categoryName)
+
+        // --- linked asset sync ---
+        val existingAsset = if (before.assetId != 0L) assetDao.byId(before.assetId) else null
+        if (createsAsset) {
+            if (existingAsset != null) {
+                assetDao.update(
+                    existingAsset.copy(
+                        name = assetName.trim().ifBlank { existingAsset.name },
+                        category = assetCategory.trim().ifBlank { existingAsset.category },
+                        purchaseCostMinor = updated.amountMinor,
+                        currentValueMinor = if (existingAsset.currentValueMinor == before.amountMinor) updated.amountMinor else existingAsset.currentValueMinor,
+                        purchaseEpochDay = updated.epochDay
+                    )
+                )
+                updated = updated.copy(createsAsset = true)
+            } else {
+                val newAssetId = assetDao.insert(
+                    FarmAssetEntity(
+                        name = assetName.trim().ifBlank { updated.name },
+                        category = assetCategory.trim().ifBlank { updated.categoryName },
+                        purchaseEpochDay = updated.epochDay, purchaseCostMinor = updated.amountMinor,
+                        currentValueMinor = updated.amountMinor, status = "ACTIVE",
+                        notes = updated.notes, txId = before.txId, investmentId = updated.id
+                    )
+                )
+                updated = updated.copy(createsAsset = true, assetId = newAssetId)
+            }
+        } else {
+            if (existingAsset != null) assetDao.delete(existingAsset.id)
+            updated = updated.copy(createsAsset = false, assetId = 0L)
+        }
+
         investmentDao.update(updated)
         txDao.byId(before.txId)?.let { tx ->
             txDao.update(
@@ -397,17 +439,6 @@ class FarmRepository(
                     updatedAt = System.currentTimeMillis()
                 )
             )
-        }
-        if (updated.assetId != 0L) {
-            assetDao.byId(updated.assetId)?.let { a ->
-                assetDao.update(
-                    a.copy(
-                        purchaseCostMinor = updated.amountMinor,
-                        currentValueMinor = if (a.currentValueMinor == before.amountMinor) updated.amountMinor else a.currentValueMinor,
-                        purchaseEpochDay = updated.epochDay
-                    )
-                )
-            }
         }
         log("Investment", item.id, "UPDATE", before, updated)
     }
