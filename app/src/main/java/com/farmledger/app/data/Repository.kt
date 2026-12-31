@@ -1230,6 +1230,90 @@ class FarmRepository(
         log("SalaryPayment", id, "DELETE", before, null)
     }
 
+
+    /**
+     * One-time initial farm records (added 2026-12-31 from the owner's paper
+     * receipts and staff list), entered through the normal ledger functions so
+     * every record stays consistent:
+     *  - Solar panels + water pump investment \$3,044 (receipt #121933,
+     *    2026-11-10): \$1,720 cash + \$1,324 on the shop account, recorded as a
+     *    supplier loan so cash and the amount owed to the shop are both correct.
+     *  - Tractor maintenance expenses: \$31 (2026-12-23) and \$960 (2026-12-11).
+     *  - Four workers from 2026-12-01 (only Saleebaan's start date was given;
+     *    the same date is used for the others and can be edited in the app).
+     * Runs only when no workers/investments/expenses exist yet, and only once
+     * (setting flag) — manual records are never duplicated. Returns true if seeded.
+     */
+    suspend fun seedInitialFarmDataIfNeeded(): Boolean {
+        if (getSetting("initial_data_seeded_v1") == "1") return false
+        val existing = loadAll()
+        val alreadySeeded = existing.workers.any { it.phone == "0634539291" } ||
+            existing.investments.any { it.notes.contains("121933") }
+        if (alreadySeeded) {
+            setSetting("initial_data_seeded_v1", "1")
+            return false
+        }
+        fun day(y: Int, m: Int, d: Int): Long = java.time.LocalDate.of(y, m, d).toEpochDay()
+        val cats = categoryDao.allActive()
+        val solarCat = cats.firstOrNull { it.systemKey == "electricity_solar" }
+        val repairsCat = cats.firstOrNull { it.systemKey == "repairs" }
+
+        // Workers (monthly salaries; December 2026 is due on 2026-12-31).
+        val decStart = day(2026, 12, 1)
+        addWorker(WorkerEntity(name = "Saleebaan Barkhad", role = "Farm supervisor", phone = "0634539291", monthlySalaryMinor = 20_000L, startEpochDay = decStart, status = "ACTIVE", notes = ""))
+        addWorker(WorkerEntity(name = "Rashid Maxamed", role = "Farm worker", phone = "0634655683", monthlySalaryMinor = 10_000L, startEpochDay = decStart, status = "ACTIVE", notes = ""))
+        addWorker(WorkerEntity(name = "Cugaashe", role = "", phone = "0636560563", monthlySalaryMinor = 10_000L, startEpochDay = decStart, status = "ACTIVE", notes = ""))
+        addWorker(WorkerEntity(name = "Farxaan", role = "Farm worker", phone = "0639178103", monthlySalaryMinor = 10_000L, startEpochDay = decStart, status = "ACTIVE", notes = ""))
+
+        // Solar panels and water pump (Baab Al Mandab, Borama).
+        addInvestment(
+            name = "Solar panels and water pump",
+            categoryId = solarCat?.id ?: 0L,
+            categoryName = solarCat?.name ?: "Electricity and solar systems",
+            amountMinor = 304_400L,
+            epochDay = day(2026, 11, 10),
+            description = "Solar system and water pump purchase",
+            supplier = "Baab Al Mandab Bldg Mat & Tools, Borama",
+            paymentMethod = "Cash",
+            receiptPath = "",
+            notes = "Receipt #121933 (printed 15/11/2026, bill to Xaaji Cabdi Xasan): 8x solar panel 620W \$125, solar pump 3000W AC/DC \$830, plus frames, clamps, MC4 connectors, cables and pipes. Paid cash \$1,720; \$1,324 on shop account (recorded as a loan from the shop).",
+            createsAsset = false, assetName = "", assetCategory = ""
+        )
+        addLoan(
+            lender = "Baab Al Mandab Bldg Mat & Tools (shop account)",
+            principalMinor = 132_400L,
+            epochDay = day(2026, 11, 10),
+            dueDay = null,
+            interestMinor = 0L,
+            notes = "Account balance on solar purchase receipt #121933 (total \$3,044; cash paid \$1,720)"
+        )
+
+        // Tractor maintenance receipts.
+        addExpense(
+            categoryId = repairsCat?.id ?: 0L,
+            amountMinor = 3_100L,
+            epochDay = day(2026, 12, 23),
+            description = "Tractor maintenance \u2014 oil filter and spare parts",
+            paymentMethod = "Cash",
+            supplier = "Birsooc Auto Spare Parts, Borama",
+            livestockGroupId = 0L, cropCycleId = 0L, receiptPath = "",
+            notes = "Sales voucher 1784: pin \$20, oil filter \$8, motor part \$3"
+        )
+        addExpense(
+            categoryId = repairsCat?.id ?: 0L,
+            amountMinor = 96_000L,
+            epochDay = day(2026, 12, 11),
+            description = "Tractor maintenance \u2014 spare parts (UK)",
+            paymentMethod = "Credit",
+            supplier = "Aadan Auto Spare Parts, Borama",
+            livestockGroupId = 0L, cropCycleId = 0L, receiptPath = "",
+            notes = "Credit voucher 2965: parts \$983 less \$23 discount = \$960"
+        )
+
+        setSetting("initial_data_seeded_v1", "1")
+        return true
+    }
+
     // ------------------------------------------------------------ backup/restore
     /**
      * Backup = the complete SQLite database file, Base64-wrapped in a small

@@ -309,6 +309,15 @@ private fun FarmLedgerApp() {
     var refreshKey by remember { mutableStateOf(0) }
     var pendingAction by remember { mutableStateOf<String?>(null) }
 
+    // One-time initial farm records (solar investment, tractor maintenance,
+    // workers) seeded on first use of an empty database; see Repository.
+    LaunchedEffect(Unit) {
+        val seeded = withContext(Dispatchers.IO) {
+            runCatching { repo.seedInitialFarmDataIfNeeded() }.getOrDefault(false)
+        }
+        if (seeded) refreshKey++
+    }
+
     fun bump() { refreshKey++ }
     fun quick(action: String) {
         when (action) {

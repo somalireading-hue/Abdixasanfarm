@@ -86,6 +86,14 @@ this repository by CI on every push.
 - Web engine: workers suite rewritten for the same rules — **65 assertions
   passing**.
 
+## Phase 4 additions (2026-12-31 initial farm records)
+
+- `RepositoryRoomTest.initialFarmDataSeed`: first-run seed creates the 4
+  workers ($200/$100/$100/$100 from 2026-12-01), the $3,044 solar investment
+  + $1,324 shop-account loan, and $31 + $960 tractor-maintenance expenses;
+  verifies one-time behaviour, cash -$2,710, loan outstanding $1,324, and
+  $500 salary owed on 2026-12-31 with cash unaffected.
+
 ## Known limitations (documented, not hidden)
 
 - The APK is a **debug-signed** build (personal use). For Google Play or a

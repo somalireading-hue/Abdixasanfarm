@@ -111,6 +111,13 @@ You can add your own categories in the form or in Settings.
 
 ## 6b. Workers & monthly salaries — what is owed
 
+> First launch on an empty database adds the farm's initial records from the
+> paper receipts: the solar panels & water pump investment ($3,044 — $1,720
+> cash + $1,324 on the Baab Al Mandab shop account, shown under Loans), two
+> tractor-maintenance expenses ($31 and $960), and the four workers
+> (Saleebaan Barkhad $200, Rashid Maxamed $100, Cugaashe $100, Farxaan $100,
+> all from 01/12/2026). Everything is editable/deletable like any record.
+
 Open **Money → Workers** (or More → Workers, or the Workers pill on Home).
 
 - **Add worker:** name, role/job, phone, monthly salary, start date, status
