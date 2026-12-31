@@ -96,8 +96,8 @@ class FinanceCalculatorTest {
         val s = FinanceCalculator.summarize(scenarioLedger())
         // Operating profit = 400 income - 250 expenses = 150 (investments/livestock buys excluded)
         assertEquals(15_000L, s.operatingProfitMinor)
-        // Cash = 10,000 - 3,000 investments - 1,000 livestock - 250 expenses + 400 received = 7,150
-        assertEquals(715_000L, s.cashBalanceMinor)
+        // Cash = 10,000 - 3,000 investments - 1,000 livestock - 250 expenses + 400 received = 6,150
+        assertEquals(615_000L, s.cashBalanceMinor)
         // Estimated herd value: 15 goats x $50 = $750 (wealth estimate, not cash/profit)
         assertEquals(75_000L, s.estimatedLivestockValueMinor)
     }
@@ -117,7 +117,7 @@ class FinanceCalculatorTest {
         assertEquals(25_000L, s.operatingExpensesMinor) // withdrawal did not become expense
         assertEquals(500_000L, s.loansReceivedMinor)
         assertEquals(400_000L, s.loansOutstandingMinor)
-        assertEquals(715_000L + 500_000L - 20_000L, s.cashBalanceMinor)
+        assertEquals(615_000L + 500_000L - 20_000L, s.cashBalanceMinor)
     }
 
     @Test
@@ -128,7 +128,7 @@ class FinanceCalculatorTest {
         assertEquals(0L, s.operatingExpensesMinor)
         assertEquals(0L, s.operatingIncomeMinor)
         // Cash balance is an all-time position, unchanged by the filter.
-        assertEquals(715_000L, s.cashBalanceMinor)
+        assertEquals(615_000L, s.cashBalanceMinor)
         // Herd as of period end (day): 20 purchased, sale on day2 not yet counted.
         assertEquals(20, s.livestockCount)
     }
@@ -151,8 +151,8 @@ class FinanceCalculatorTest {
         val s = FinanceCalculator.summarize(ledger)
         assertEquals(15_000L, s.receivablesOutstandingMinor)
         assertEquals(40_000L, s.operatingIncomeMinor) // sales value
-        // Cash uses received only: 7150 - 400 + 250 = 7000 dollars
-        assertEquals(700_000L, s.cashBalanceMinor)
+        // Cash uses received only: 6150 - 400 + 250 = 6000 dollars
+        assertEquals(600_000L, s.cashBalanceMinor)
     }
 
     @Test

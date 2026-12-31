@@ -83,7 +83,7 @@ class RepositoryRoomTest {
         assertEquals(15, summary.livestockCount)
         assertEquals(40_000L, summary.operatingIncomeMinor)
         assertEquals(15_000L, summary.operatingProfitMinor)
-        assertEquals(715_000L, summary.cashBalanceMinor)
+        assertEquals(615_000L, summary.cashBalanceMinor)
         // Purchase history untouched
         val purchase = data.movements.first { it.type == "PURCHASE" }
         assertEquals(20, purchase.quantity)
