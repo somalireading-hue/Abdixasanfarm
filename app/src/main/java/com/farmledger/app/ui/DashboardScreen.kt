@@ -141,6 +141,7 @@ fun DashboardScreen(
                 PillButton(strings("qa_animal"), { onQuick("livestock") })
                 PillButton(strings("qa_income"), { onQuick("income") })
                 PillButton(strings("qa_investment"), { onQuick("investment") })
+                PillButton(strings("qa_workers"), { onQuick("workers") })
             }
         }
         item {
