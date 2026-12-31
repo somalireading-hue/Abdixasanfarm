@@ -294,7 +294,7 @@ object Exporters {
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
         val safeName = if (fileName.endsWith(".xlsx", ignoreCase = true)) fileName else "$fileName.xlsx"
         val file = File(dir, safeName)
-        val sheet = sheetName.replace(Regex("[:\\/?*\[\]]"), "_").take(31).ifBlank { "Sheet1" }
+        val sheet = sheetName.map { if (it in "\\/?*:[]") '_' else it }.joinToString("").take(31).ifBlank { "Sheet1" }
 
         fun colLetter(index: Int): String {
             var n = index + 1
