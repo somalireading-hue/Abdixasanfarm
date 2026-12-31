@@ -396,6 +396,9 @@ object Dates {
 
     fun todayEpochDay(): Long = LocalDate.now().toEpochDay()
 
+    fun monthKey(epochDay: Long): String =
+        YearMonth.from(LocalDate.ofEpochDay(epochDay)).format(DateTimeFormatter.ofPattern("yyyy-MM", Locale.US))
+
     fun parse(text: String): Long? = try {
         LocalDate.parse(text.trim(), displayFmt).toEpochDay()
     } catch (e: Exception) {

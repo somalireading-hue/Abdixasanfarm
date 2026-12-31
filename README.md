@@ -36,6 +36,8 @@ Buying a breeding goat for $100 = livestock asset purchase. Feeding that goat = 
 
 ## Features
 
+- **Workers & monthly salaries:** add workers (name, role, phone, monthly salary, start date, Active/Left), record each monthly salary payment once per worker per month (YYYY-MM) as a *Workers' salaries* operating expense, with paid-this-month status and full payment history. Bottom-navigation UI (Home · Money · Herd · Farm · More) in green `#1F6B3A` on `#F2F5F1`, Inter font, English/Somali.
+
 **Dashboard** — capital invested, additional investments, income, operating
 expenses, livestock & asset purchases, livestock/crop sales, profit/loss,
 herd count by species, estimated livestock & asset values, cash balance,

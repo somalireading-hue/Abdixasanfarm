@@ -65,6 +65,13 @@
       period_label: "Showing", optional: "optional", view_all: "View all", male: "Male", female: "Female", unknown: "Unknown",
       footer: "FarmLedger · Works fully offline · Your data stays on this device",
       crops_hint: "Seeds, fertilizer, labour & irrigation: record them in Expenses and link the crop cycle. Crop sales: record in Income and link the cycle."
+,
+      workers: "Workers", add_worker: "Add worker", worker_name: "Worker name", role: "Role / job", phone: "Phone",
+      monthly_salary: "Monthly salary", start_date: "Start date", pay_salary: "Pay salary", record_salary: "Record salary payment",
+      payment_month: "Month being paid (YYYY-MM)", paid_this_month: "Paid this month", not_paid_yet: "Not paid yet",
+      monthly_payroll: "Monthly payroll (active workers)", salary_history: "Salary payments", left_s: "Left", active_w: "Active",
+      nav_home: "Home", nav_money: "Money", nav_herd: "Herd", nav_farm: "Farm", nav_more: "More", back: "Back",
+      available_cash_l: "Available cash", operating_profit_l: "Operating profit / (loss)", more_subtitle: "Reports, workers and settings"
     },
     so: {
       tagline: "Ogow sida saxda ah inta aad gelisay, kharash-garaysay, kasbatay iyo waxaad leedahay.",
@@ -125,6 +132,13 @@
       period_label: "Waxaad arkaysaa", optional: "ikhtiyaari", view_all: "Arag dhammaan", male: "Lab", female: "Dhidig", unknown: "Lama yaqaan",
       footer: "FarmLedger · Si buuxda ayuu u shaqeeyaa offline · Xogtaadu waxay joogtaa qalabkan",
       crops_hint: "Hadhuudhka, bacriminta, shaqaaluhu: ku diiwaan geli Kharashka oo la xidhiidh wareegga. Iibka dalagga: ku diiwaan geli Dakhliga oo la xidhiidh wareegga."
+,
+      workers: "Shaqaalaha", add_worker: "Ku dar shaqaale", worker_name: "Magaca shaqaalaha", role: "Shaqada", phone: "Telefoonka",
+      monthly_salary: "Mushaharka billaha", start_date: "Taariikhda bilowga", pay_salary: "Bixi mushaharka", record_salary: "Diiwaan geli bixinta mushaharka",
+      payment_month: "Bisha la bixinayo (YYYY-MM)", paid_this_month: "La bixiyay bishan", not_paid_yet: "Lama bixinin weli",
+      monthly_payroll: "Wadarta mushaharka billaha (shaqaale firfircoon)", salary_history: "Bixinta mushaharka", left_s: "Baxay", active_w: "Firfircoon",
+      nav_home: "Home", nav_money: "Lacagta", nav_herd: "Xoolaha", nav_farm: "Beeraha", nav_more: "Kale", back: "Dib",
+      available_cash_l: "Lacagta la heli karo", operating_profit_l: "Faa'iido / khasaare", more_subtitle: "Warrabino, shaqaale iyo dejin"
     }
   };
 
@@ -238,6 +252,21 @@
       '<button type="button" class="btn" onclick="App.addCategory(\'' + kind + '\', this)">' + t("add_category_btn") + "</button></div></div>";
   }
 
+
+  function moneySubnavHtml() {
+    var items = [["investments", t("investments")], ["expenses", t("expenses")], ["income", t("income")]];
+    var h = '<div class="subnav no-print">';
+    items.forEach(function (it) {
+      h += '<button type="button" class="btn period-btn' + (ui.section === it[0] ? " primary" : "") + '" onclick="App.goto(\'' + it[0] + '\')">' + esc(it[1]) + "</button>";
+    });
+    h += '<button type="button" class="btn period-btn" onclick="App.gotoWorkers()">👥 ' + esc(t("workers")) + "</button></div>";
+    return h;
+  }
+  function backToMoreHtml(title) {
+    return '<div class="no-print" style="margin:4px 0 8px"><button type="button" class="btn" onclick="App.goto(\'more\')">← ' + esc(t("back")) + " · " + esc(t("nav_more")) + '</button></div><h1>' + esc(title) + "</h1>";
+  }
+
+  // ---------------- More hub ----------------
   // ---------------- Dashboard ----------------
   function renderDashboard() {
     var range = period();
@@ -248,9 +277,11 @@
     if (p.location) h += '<p class="sub">' + esc(p.location) + "</p>";
     h += periodHtml();
     h += '<p class="sub"><strong>' + t("period_label") + ":</strong> " + esc(presetLabel(ui.preset)) + "</p>";
+    h += '<div class="hero-card"><div class="hero-label">' + t("available_cash_l") + '</div>' +
+      '<div class="hero-value">' + esc(fmt(s.cashBalanceMinor)) + '</div>' +
+      '<div class="hero-sub">' + esc(t("opening_balance") + ": " + fmt(p.openingCashMinor)) + '</div>' +
+      '<div class="hero-profit ' + (s.operatingProfitMinor >= 0 ? "" : "hero-neg") + '">' + esc(t("operating_profit_l") + ": " + fmt(s.operatingProfitMinor)) + "</div></div>";
     h += '<div class="stats">' +
-      stat(t("cash_balance"), fmt(s.cashBalanceMinor), "", t("opening_balance") + ": " + fmt(p.openingCashMinor)) +
-      stat(t("operating_profit"), fmt(s.operatingProfitMinor), s.operatingProfitMinor >= 0 ? "pos" : "neg", t("total_income") + " − " + t("total_opex")) +
       stat(t("total_capital"), fmt(s.capitalContributedMinor)) +
       stat(t("total_additional_inv"), fmt(s.additionalInvestmentsMinor)) +
       stat(t("total_income"), fmt(s.operatingIncomeMinor), "pos") +
@@ -319,7 +350,7 @@
     var total = state.investments.reduce(function (a, x) { return a + x.amountMinor; }, 0);
     var byCat = {};
     state.investments.forEach(function (x) { byCat[x.categoryName || "…"] = (byCat[x.categoryName || "…"] || 0) + x.amountMinor; });
-    var h = "<h1>" + t("investments") + "</h1>" + searchBox();
+    var h = moneySubnavHtml() + "<h1>" + t("investments") + "</h1>" + searchBox();
     h += '<details class="form-panel"' + formOpen("investment") + '><summary>➕ ' + (editing ? t("edit") : t("add_investment")) + "</summary>" +
       '<form onsubmit="return App.saveInvestment(event)"><div class="form-grid">' +
       fld("name", t("investment_name"), editing ? editing.name : "") +
@@ -615,6 +646,58 @@
         h += '<div class="item"><div class="grow">🧺 ' + esc(hh.quantity) + " " + esc(hh.unit) + " · " + esc(hh.date) + '</div><button class="icon-btn" onclick="App.deleteRecord(\'harvest\',' + hh.id + ')">🗑️</button></div>';
       });
     }
+
+    // ---- Workers & monthly salaries (in Farm & Crops page) ----
+    var editingWorkerW = ui.editing.worker ? state.workers.find(function (x) { return x.id === ui.editing.worker; }) : null;
+    var editingSalaryW = ui.editing.salary ? state.salaryPayments.find(function (x) { return x.id === ui.editing.salary; }) : null;
+    var curMonthW = C.todayISO().slice(0, 7);
+    var activeWorkersW = state.workers.filter(function (x) { return x.status === "ACTIVE"; });
+    var payrollW = activeWorkersW.reduce(function (a, x) { return a + x.monthlySalaryMinor; }, 0);
+    var paidIdsW = state.salaryPayments.filter(function (x) { return x.monthKey === curMonthW; }).map(function (x) { return x.workerId; });
+    var presetWorkerW = state.workers.find(function (x) { return x.id === ui.payWorkerId; });
+    h += '<h2 class="section" id="workersSection">👥 ' + t("workers") + " (" + state.workers.length + ")</h2>";
+    h += '<div class="stats">' + stat(t("monthly_payroll"), fmt(payrollW)) +
+      stat(t("paid_this_month"), activeWorkersW.filter(function (x) { return paidIdsW.indexOf(x.id) >= 0; }).length + " / " + activeWorkersW.length) + "</div>";
+    h += '<details class="form-panel"' + formOpen("worker") + '><summary>👥 ' + (editingWorkerW ? t("edit") : t("add_worker")) + "</summary>" +
+      '<form onsubmit="return App.saveWorker(event)"><div class="form-grid">' +
+      fld("name", t("worker_name"), editingWorkerW ? editingWorkerW.name : "") +
+      fld("role", t("role"), editingWorkerW ? editingWorkerW.role : "") +
+      fld("phone", t("phone"), editingWorkerW ? editingWorkerW.phone : "") +
+      moneyFld("salary", t("monthly_salary"), editingWorkerW ? editingWorkerW.monthlySalaryMinor : 0) +
+      fld("startDate", t("start_date"), editingWorkerW ? editingWorkerW.startDate : C.todayISO(), "date") +
+      selFld("status", t("status"), [["ACTIVE", t("active_w")], ["LEFT", t("left_s")]], editingWorkerW ? editingWorkerW.status : "ACTIVE") +
+      "</div>" + fld("notes", t("notes"), editingWorkerW ? editingWorkerW.notes : "") +
+      '<div class="btn-row"><button class="btn primary" type="submit">' + t("save") + "</button></div></form></details>";
+    h += '<details class="form-panel"' + formOpen("salary") + '><summary>💵 ' + t("record_salary") + "</summary>" +
+      '<form onsubmit="return App.saveSalary(event)"><div class="form-grid">' +
+      selFld("workerId", t("workers"), activeWorkersW.map(function (x) { return [x.id, x.name]; }), editingSalaryW ? editingSalaryW.workerId : (presetWorkerW ? presetWorkerW.id : 0)) +
+      fld("monthKey", t("payment_month"), editingSalaryW ? editingSalaryW.monthKey : curMonthW) +
+      moneyFld("amount", t("amount"), editingSalaryW ? editingSalaryW.amountMinor : (presetWorkerW ? presetWorkerW.monthlySalaryMinor : 0)) +
+      fld("date", t("date"), editingSalaryW ? editingSalaryW.date : C.todayISO(), "date") +
+      selFld("paymentMethod", t("payment_method"), METHODS, editingSalaryW ? editingSalaryW.paymentMethod : "Cash") +
+      "</div>" + fld("notes", t("notes"), editingSalaryW ? editingSalaryW.notes : "") +
+      '<div class="btn-row"><button class="btn primary" type="submit">' + t("save") + "</button></div></form></details>";
+    if (!state.workers.length) h += '<div class="empty">' + t("no_records") + "</div>";
+    state.workers.forEach(function (w) {
+      var isPaidW = paidIdsW.indexOf(w.id) >= 0;
+      h += '<div class="item"><div class="grow"><div class="title">' + esc(w.name) + '</div><div class="meta">' +
+        esc([w.role, w.phone].filter(Boolean).join(" · ")) + "<br>" + t("monthly_salary") + ": " + esc(fmt(w.monthlySalaryMinor)) +
+        (w.status === "ACTIVE" ? ' · <span class="' + (isPaidW ? "pos" : "warn") + '" style="font-weight:700">' + (isPaidW ? "✓ " + t("paid_this_month") : t("not_paid_yet")) + "</span>" : " · " + t("left_s")) +
+        '</div><div class="btn-row no-print">' +
+        (w.status === "ACTIVE" && !isPaidW ? '<button class="btn primary" onclick="App.openPayWorker(' + w.id + ')">💵 ' + t("pay_salary") + "</button>" : "") +
+        "</div></div>" +
+        '<button class="icon-btn" onclick="App.editRecord(\'worker\',' + w.id + ')">✏️</button>' +
+        '<button class="icon-btn" onclick="App.deleteRecord(\'worker\',' + w.id + ')">🗑️</button></div>';
+    });
+    h += '<h2 class="section">' + t("salary_history") + "</h2>";
+    if (!state.salaryPayments.length) h += '<div class="empty">' + t("no_records") + "</div>";
+    state.salaryPayments.slice().sort(function (a, b) { return b.date.localeCompare(a.date); }).slice(0, 15).forEach(function (pay) {
+      var wname = (state.workers.find(function (x) { return x.id === pay.workerId; }) || {}).name || "";
+      h += '<div class="item"><div class="grow"><div class="title">' + esc(wname) + " · " + esc(pay.monthKey) + '</div><div class="meta">' + esc(pay.date) + " · " + esc(pay.paymentMethod) + "</div></div>" +
+        '<div class="amt neg">-' + esc(fmt(pay.amountMinor)) + "</div>" +
+        '<button class="icon-btn" onclick="App.editRecord(\'salary\',' + pay.id + ')">✏️</button>' +
+        '<button class="icon-btn" onclick="App.deleteRecord(\'salary\',' + pay.id + ')">🗑️</button></div>';
+    });
     document.getElementById("app").innerHTML = h;
   }
 
@@ -627,7 +710,7 @@
     var total = list.reduce(function (a, x) { return a + x.amountMinor; }, 0);
     var byCat = {};
     list.forEach(function (x) { byCat[x.categoryName || "…"] = (byCat[x.categoryName || "…"] || 0) + x.amountMinor; });
-    var h = "<h1>" + t("expenses") + "</h1>" + periodHtml() + searchBox();
+    var h = moneySubnavHtml() + "<h1>" + t("expenses") + "</h1>" + periodHtml() + searchBox();
     h += '<details class="form-panel"' + formOpen("expense") + '><summary>🧾 ' + (editing ? t("edit") : t("record_expense")) + "</summary>" +
       '<form onsubmit="return App.saveExpense(event)">' +
       fld("description", t("description"), editing ? editing.description : "") +
@@ -666,7 +749,7 @@
     var outstandingAll = state.incomes.reduce(function (a, x) { return a + Math.max(0, x.totalMinor - x.receivedMinor); }, 0);
     var byCat = {};
     list.forEach(function (x) { byCat[x.categoryName || "…"] = (byCat[x.categoryName || "…"] || 0) + x.totalMinor; });
-    var h = "<h1>" + t("income") + "</h1>" + periodHtml() + searchBox();
+    var h = moneySubnavHtml() + "<h1>" + t("income") + "</h1>" + periodHtml() + searchBox();
     h += '<details class="form-panel"' + formOpen("income") + '><summary>💵 ' + (editing ? t("edit") : t("record_income")) + "</summary>" +
       '<form onsubmit="return App.saveIncome(event)">' +
       fld("product", t("product_sold"), editing ? editing.product : "") +
@@ -701,6 +784,15 @@
         "</div><div class=\"amt pos\">" + esc(fmt(inc.totalMinor)) + "</div>" +
         '<button class="icon-btn" onclick="App.editRecord(\'income\',' + inc.id + ')">✏️</button><button class="icon-btn" onclick="App.deleteRecord(\'income\',' + inc.id + ')">🗑️</button></div>';
     });
+    document.getElementById("app").innerHTML = h;
+  }
+
+
+  function renderMore() {
+    var h = "<h1>" + esc(t("nav_more")) + '</h1><p class="sub">' + esc(t("more_subtitle")) + "</p>";
+    h += '<div class="more-card" onclick="App.goto(\'reports\')"><div class="more-icon">📊</div><div class="grow"><div class="title">' + esc(t("reports_title")) + '</div><div class="meta">' + esc(t("select_report")) + '</div></div><div class="more-arrow">›</div></div>';
+    h += '<div class="more-card" onclick="App.gotoWorkers()"><div class="more-icon">👥</div><div class="grow"><div class="title">' + esc(t("workers")) + '</div><div class="meta">' + esc(t("record_salary")) + '</div></div><div class="more-arrow">›</div></div>';
+    h += '<div class="more-card" onclick="App.goto(\'settings\')"><div class="more-icon">⚙️</div><div class="grow"><div class="title">' + esc(t("settings")) + '</div><div class="meta">' + esc(t("more_subtitle")) + '</div></div><div class="more-arrow">›</div></div>';
     document.getElementById("app").innerHTML = h;
   }
 
@@ -820,7 +912,7 @@
   }
   function renderReports() {
     var report = buildReport(ui.report);
-    var h = "<h1>" + t("reports_title") + '</h1><p class="sub">' + t("select_report") + "</p>";
+    var h = backToMoreHtml(t("reports_title")) + '<p class="sub">' + t("select_report") + "</p>";
     h += '<label>' + t("reports_title") + '</label><select onchange="App.setReport(this.value)">';
     REPORTS.forEach(function (r) { h += '<option value="' + r[0] + '"' + (ui.report === r[0] ? " selected" : "") + ">" + esc(r[1]) + "</option>"; });
     h += "</select>";
@@ -848,7 +940,7 @@
     var capitalTotal = state.txs.filter(function (x) { return x.type === "CAPITAL_IN"; }).reduce(function (a, x) { return a + x.amountMinor; }, 0);
     var loansOut = state.loans.reduce(function (a, l) { return a + C.loanOutstanding(state, l.id); }, 0);
     var recvOut = state.incomes.reduce(function (a, x) { return a + Math.max(0, x.totalMinor - x.receivedMinor); }, 0);
-    var h = "<h1>" + t("settings") + "</h1>";
+    var h = backToMoreHtml(t("settings"));
     h += '<h2 class="section">' + t("farm_name") + '</h2><div class="card"><form onsubmit="return App.saveProfile(event)"><div class="form-grid">' +
       fld("name", t("farm_name"), p.name) +
       fld("ownerName", t("owner_name"), p.ownerName) +
@@ -943,7 +1035,17 @@
   }
 
   var App = {
-    goto: function (section) { ui.section = section; ui.editing = {}; render(); window.scrollTo({ top: 0 }); },
+    goto: function (section) {
+      var map = { home: "dashboard", money: "investments", herd: "livestock", farm: "crops" };
+      ui.section = map[section] || section; ui.editing = {}; render(); window.scrollTo({ top: 0 });
+    },
+    gotoWorkers: function () {
+      ui.section = "crops"; ui.editing = {}; render();
+      setTimeout(function () {
+        var el = document.getElementById("workersSection");
+        if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 60);
+    },
     setPreset: function (k) { ui.preset = k; render(); },
     applyCustom: function () {
       ui.from = (document.getElementById("pFrom") || {}).value || "";
@@ -982,6 +1084,8 @@
         else if (kind === "field") state.fields = state.fields.filter(function (x) { return x.id !== id; });
         else if (kind === "cycle") { state.cycles = state.cycles.filter(function (x) { return x.id !== id; }); state.harvests = state.harvests.filter(function (x) { return x.cycleId !== id; }); if (ui.selectedCycle === id) ui.selectedCycle = 0; }
         else if (kind === "harvest") state.harvests = state.harvests.filter(function (x) { return x.id !== id; });
+        else if (kind === "worker") C.deleteWorker(state, id);
+        else if (kind === "salary") C.deleteSalaryPayment(state, id);
       });
       if (ok) done(t("saved_ok"));
     },
@@ -1244,6 +1348,36 @@
       var ok = tryRun(function () { C.addCustomerPayment(state, id, minor, C.todayISO(), inc.paymentMethod || "Cash", ""); });
       if (ok) done(t("saved_ok"));
     },
+    saveWorker: function (ev) {
+      ev.preventDefault(); var f = ev.target, editing = ui.editing.worker;
+      var ok = tryRun(function () {
+        var salary = C.parseToMinor(gv(f, "salary"));
+        if (salary === null) throw new Error(t("monthly_salary") + " > 0");
+        var data = { name: gv(f, "name"), role: gv(f, "role"), phone: gv(f, "phone"), monthlySalaryMinor: salary, startDate: gv(f, "startDate"), status: gv(f, "status"), notes: gv(f, "notes") };
+        if (editing) C.updateWorker(state, editing, data);
+        else C.addWorker(state, data);
+      });
+      if (ok) done(t("saved_ok"));
+      return false;
+    },
+    openPayWorker: function (id) {
+      ui.payWorkerId = id; ui.editing.salary = null; ui.openForm = "salary"; ui.section = "crops"; render();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    },
+    saveSalary: function (ev) {
+      ev.preventDefault(); var f = ev.target, editing = ui.editing.salary;
+      var ok = tryRun(function () {
+        var amount = C.parseToMinor(gv(f, "amount"));
+        if (!amount || amount <= 0) throw new Error(t("amount") + " > 0");
+        if (editing) {
+          C.updateSalaryPayment(state, editing, { amountMinor: amount, date: gv(f, "date"), monthKey: gv(f, "monthKey"), paymentMethod: gv(f, "paymentMethod"), notes: gv(f, "notes") });
+        } else {
+          C.recordSalaryPayment(state, { workerId: Number(gv(f, "workerId")) || 0, amountMinor: amount, date: gv(f, "date"), monthKey: gv(f, "monthKey"), paymentMethod: gv(f, "paymentMethod"), notes: gv(f, "notes") });
+        }
+      });
+      if (ok) done(t("saved_ok"));
+      return false;
+    },
     saveStandalone: function (ev, type) {
       ev.preventDefault(); var f = ev.target;
       var ok = tryRun(function () {
@@ -1378,10 +1512,19 @@
     return "h" + h1.toString(16) + h2.toString(16);
   }
 
+  function navGroup() {
+    if (ui.section === "dashboard") return "home";
+    if (ui.section === "investments" || ui.section === "expenses" || ui.section === "income") return "money";
+    if (ui.section === "livestock") return "herd";
+    if (ui.section === "crops") return "farm";
+    return "more";
+  }
   function renderTabs() {
     var tabs = document.getElementById("tabs");
-    tabs.innerHTML = SECTIONS.map(function (s) {
-      return '<button class="tab' + (ui.section === s[0] ? " active" : "") + '" onclick="App.goto(\'' + s[0] + '\')">' + s[1] + " " + esc(t(s[0] === "crops" ? "farm_crops" : s[0])) + "</button>";
+    var items = [["home", "⌂", t("nav_home")], ["money", "💵", t("nav_money")], ["herd", "🐐", t("nav_herd")], ["farm", "🌱", t("nav_farm")], ["more", "☰", t("nav_more")]];
+    var active = navGroup();
+    tabs.innerHTML = items.map(function (s) {
+      return '<button class="tab' + (active === s[0] ? " active" : "") + '" onclick="App.goto(\'' + s[0] + '\')"><span class="tab-icon">' + s[1] + '</span><span>' + esc(s[2]) + "</span></button>";
     }).join("");
     document.getElementById("tagline").textContent = t("tagline");
     document.getElementById("footerNote").textContent = t("footer");
@@ -1395,6 +1538,7 @@
     else if (ui.section === "crops") renderCrops();
     else if (ui.section === "expenses") renderExpenses();
     else if (ui.section === "income") renderIncome();
+    else if (ui.section === "more") renderMore();
     else if (ui.section === "reports") renderReports();
     else renderSettings();
   }

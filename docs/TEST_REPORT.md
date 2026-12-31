@@ -61,6 +61,18 @@ investment → group purchase (20 goats, $1,000, single livestock-purchase tx)
 (debug-signed, min Android 8 / API 26, target Android 14) is committed to
 this repository by CI on every push.
 
+## Phase 2 additions (2026-12-31 redesign + Workers)
+
+- `FinanceCalculatorTest`: compact money formatting (`$6,150`, `$1,234.50`,
+  `-$150`, `SlSh 1,200`).
+- `RepositoryRoomTest.workersMonthlySalaryFlow`: add worker → pay December
+  salary (one *Workers' salaries* expense of $500, cash −$500, paid flag set) →
+  duplicate same-month payment rejected → January payment accepted (total
+  $1,000) → delete January payment (back to $500) → delete worker (payments and
+  linked expenses/transactions removed cleanly).
+- Web engine: workers suite added to `webapp/calc.test.js` — **55 assertions
+  passing** (was 46), covering the same flow including duplicate rejection.
+
 ## Known limitations (documented, not hidden)
 
 - The APK is a **debug-signed** build (personal use). For Google Play or a

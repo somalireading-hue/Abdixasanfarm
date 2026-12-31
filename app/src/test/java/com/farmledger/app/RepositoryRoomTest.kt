@@ -120,4 +120,55 @@ class RepositoryRoomTest {
         assertEquals(2, repo.currentCount(g2))
         assertEquals(12, repo.currentCount(0L))
     }
+
+    @Test
+    fun workersMonthlySalaryFlow() = runBlocking {
+        // Add a worker paid $500/month
+        val workerId = repo.addWorker(
+            com.farmledger.app.data.WorkerEntity(
+                name = "Amina Ali", role = "Farm hand", phone = "063-000000",
+                monthlySalaryMinor = 50_000L, startEpochDay = today, status = "ACTIVE", notes = ""
+            )
+        )
+
+        // Pay December salary -> becomes one operating expense (Workers' salaries)
+        repo.recordSalaryPayment(workerId, 50_000L, today, "2026-12", "Cash", "December salary")
+        var data = repo.loadAll()
+        var summary = FinanceCalculator.summarize(repo.toLedger(data))
+        assertEquals(50_000L, summary.operatingExpensesMinor)
+        assertEquals(50_000L, summary.expensesByCategory["Workers' salaries"])
+        assertEquals(-50_000L, summary.cashBalanceMinor)
+        assertTrue(repo.salaryPaidForMonth(workerId, "2026-12"))
+        assertEquals(1, data.workers.size)
+        assertEquals(1, data.salaryPayments.size)
+
+        // Paying the same month twice is rejected; a different month works
+        var rejected = false
+        try {
+            repo.recordSalaryPayment(workerId, 50_000L, today, "2026-12", "Cash", "Duplicate")
+        } catch (e: IllegalArgumentException) {
+            rejected = true
+        }
+        assertTrue(rejected)
+        repo.recordSalaryPayment(workerId, 50_000L, today, "2027-01", "Mobile money", "January salary")
+
+        data = repo.loadAll()
+        summary = FinanceCalculator.summarize(repo.toLedger(data))
+        assertEquals(100_000L, summary.operatingExpensesMinor)
+
+        // Deleting a salary payment removes its expense/tx exactly once
+        val jan = data.salaryPayments.first { it.monthKey == "2027-01" }
+        repo.deleteSalaryPayment(jan.id)
+        data = repo.loadAll()
+        summary = FinanceCalculator.summarize(repo.toLedger(data))
+        assertEquals(50_000L, summary.operatingExpensesMinor)
+        assertTrue(!repo.salaryPaidForMonth(workerId, "2027-01"))
+
+        // Deleting the worker removes remaining salary records cleanly
+        repo.deleteWorker(workerId)
+        data = repo.loadAll()
+        assertTrue(data.workers.isEmpty())
+        assertTrue(data.salaryPayments.isEmpty())
+        assertTrue(data.expenses.isEmpty())
+    }
 }

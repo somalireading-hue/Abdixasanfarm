@@ -453,3 +453,51 @@ interface AuditDao {
     @Insert
     suspend fun insert(log: AuditLogEntity): Long
 }
+
+@Dao
+interface WorkerDao {
+    @Query("SELECT * FROM worker ORDER BY status, name")
+    fun observeAll(): Flow<List<WorkerEntity>>
+
+    @Query("SELECT * FROM worker ORDER BY status, name")
+    suspend fun all(): List<WorkerEntity>
+
+    @Query("SELECT * FROM worker WHERE id = :id")
+    suspend fun byId(id: Long): WorkerEntity?
+
+    @Insert
+    suspend fun insert(worker: WorkerEntity): Long
+
+    @Update
+    suspend fun update(worker: WorkerEntity)
+
+    @Query("DELETE FROM worker WHERE id = :id")
+    suspend fun delete(id: Long)
+}
+
+@Dao
+interface SalaryPaymentDao {
+    @Query("SELECT * FROM salary_payment ORDER BY epochDay DESC, id DESC")
+    fun observeAll(): Flow<List<SalaryPaymentEntity>>
+
+    @Query("SELECT * FROM salary_payment ORDER BY epochDay DESC, id DESC")
+    suspend fun all(): List<SalaryPaymentEntity>
+
+    @Query("SELECT * FROM salary_payment WHERE id = :id")
+    suspend fun byId(id: Long): SalaryPaymentEntity?
+
+    @Query("SELECT * FROM salary_payment WHERE workerId = :workerId ORDER BY epochDay DESC, id DESC")
+    suspend fun byWorker(workerId: Long): List<SalaryPaymentEntity>
+
+    @Query("SELECT * FROM salary_payment WHERE workerId = :workerId AND monthKey = :monthKey LIMIT 1")
+    suspend fun forMonth(workerId: Long, monthKey: String): SalaryPaymentEntity?
+
+    @Insert
+    suspend fun insert(payment: SalaryPaymentEntity): Long
+
+    @Update
+    suspend fun update(payment: SalaryPaymentEntity)
+
+    @Query("DELETE FROM salary_payment WHERE id = :id")
+    suspend fun delete(id: Long)
+}

@@ -165,6 +165,11 @@ class FinanceCalculatorTest {
         assertEquals("$ 1,234.50", Money.format(123_450L, "$", "USD"))
         assertTrue(Money.format(123_450L, "SlSh", "SLSH").startsWith("SlSh"))
         assertEquals("1234.50", Money.minorToPlain(123_450L))
+        // Redesigned compact display: whole amounts without decimals, no space before $.
+        assertEquals("$6,150", Money.formatCompact(615_000L, "$", "USD"))
+        assertEquals("$1,234.50", Money.formatCompact(123_450L, "$", "USD"))
+        assertEquals("-$150", Money.formatCompact(-15_000L, "$", "USD"))
+        assertEquals("SlSh 1,200", Money.formatCompact(120_000L, "SlSh", "SLSH"))
     }
 
     @Test

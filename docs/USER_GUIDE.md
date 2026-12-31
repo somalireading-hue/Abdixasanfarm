@@ -1,5 +1,10 @@
 # FarmLedger User Guide
 
+> **Navigation (2026 redesign):** the bottom bar has five tabs — **Home** (dashboard),
+> **Money** (Investments · Expenses · Income · Workers), **Herd** (livestock),
+> **Farm** (fields & crops) and **More** (Reports, Settings). Dashboard money is shown
+> compactly (e.g. `$6,150`) in a large green card with operating profit/loss.
+
 FarmLedger answers one question at any moment: **how much have I invested,
 spent and earned, what do I own, and am I making or losing money?**
 You never need accounting knowledge — just record what happens on the farm.
@@ -29,7 +34,7 @@ Loans: **Add loan** in Settings records borrowed money (lender, amount,
 due date). Loans increase cash but are **never counted as income**.
  repayments recorded with **Record repayment** reduce what you owe.
 
-## 3. Investments (Dashboard → Add Investment, or Investments tab)
+## 3. Investments (Dashboard → Add Investment, or Money tab)
 
 Use this for big one-off purchases that will last: land, irrigation, wells,
 fencing, buildings, storage, tractors/machinery, vehicles, solar/electricity,
@@ -38,7 +43,7 @@ tools…
 Fill in: name, category, amount, date, supplier, payment method, photo of
 receipt (optional), notes. Tick **“Also add as a farm asset”** for equipment,
 buildings or vehicles — FarmLedger then also tracks the asset and lets you
-update its current value later (Investments tab → Assets).
+update its current value later (Money tab → Assets).
 
 > Buying animals is **not** done here — animals are recorded in the
 > Livestock tab so the herd counts stay correct (see §4).
@@ -103,6 +108,21 @@ customer, date, payment method. Anything not yet received stays as
 “still owed” until you record the customer’s payment.
 
 You can add your own categories in the form or in Settings.
+
+## 6b. Workers & monthly salaries
+
+Open **Money → Workers** (or More → Workers).
+
+- **Add worker:** name, role/job, phone, monthly salary, start date, status
+  (Active / Left) and notes.
+- **Pay salary:** choose the worker, the month being paid (`YYYY-MM`, e.g. `2027-01`),
+  the amount (defaults to the worker's monthly salary), the date and payment method.
+  Each payment is recorded **once** as a *Workers' salaries* operating expense, so it
+  reduces profit and cash exactly once. Paying the same worker twice for the same
+  month is rejected — edit or delete the existing payment instead.
+- The screen shows the **monthly payroll** (sum of active workers' salaries) and
+  **paid this month** badges. Tap a worker to see their full salary history.
+  Deleting a worker removes their salary payments and the linked expenses/transactions.
 
 ## 7. Reading the Dashboard
 

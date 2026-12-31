@@ -3,6 +3,7 @@ package com.farmledger.app.ui
 import android.app.DatePickerDialog
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -74,7 +75,36 @@ fun rememberAllData(repo: FarmRepository, refreshKey: Int): AllData? {
 }
 
 fun moneyText(minor: Long, profile: FarmProfileEntity): String =
-    Money.format(minor, profile.currencySymbol, profile.currencyCode)
+    Money.formatCompact(minor, profile.currencySymbol, profile.currencyCode)
+
+val FarmGreenColor = androidx.compose.ui.graphics.Color(0xFF1F6B3A)
+val FarmPillBg = androidx.compose.ui.graphics.Color(0xFFE6EDE4)
+
+/** Pill-shaped button matching the redesigned UI (filled green or soft grey). */
+@Composable
+fun PillButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    filled: Boolean = false
+) {
+    val bg = if (selected || filled) FarmGreenColor else FarmPillBg
+    val fg = if (selected || filled) androidx.compose.ui.graphics.Color.White else MaterialTheme.colorScheme.onSurface
+    androidx.compose.material3.Surface(
+        shape = androidx.compose.foundation.shape.CircleShape,
+        color = bg,
+        modifier = modifier.clickable { onClick() }
+    ) {
+        Text(
+            text,
+            color = fg,
+            fontWeight = if (selected || filled) FontWeight.Bold else FontWeight.SemiBold,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 11.dp)
+        )
+    }
+}
 
 @Composable
 fun LabeledField(
@@ -293,13 +323,13 @@ fun StatCard(
     sub: String? = null
 ) {
     Card(modifier = modifier, elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(4.dp))
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(5.dp))
             Text(
                 value,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.ExtraBold,
                 color = accent ?: MaterialTheme.colorScheme.onSurface
             )
             if (!sub.isNullOrBlank()) {
@@ -425,7 +455,7 @@ fun BreakdownBars(values: Map<String, Long>, profile: FarmProfileEntity) {
     }
 }
 
-/** Shared period selector: Today / Week / Month / Year / All / Custom. Returns epoch-day range. */
+/** Shared period selector styled as pills: All time | Month | Week | Today | Year | Custom. */
 @Composable
 fun PeriodSelector(
     strings: UiStrings,
@@ -441,11 +471,11 @@ fun PeriodSelector(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            listOf("today", "week", "month", "year", "all", "custom").forEach { key ->
-                FilterChip(
-                    selected = preset == key,
+            listOf("all", "month", "week", "today", "year", "custom").forEach { key ->
+                PillButton(
+                    text = presetLabel(strings, key),
                     onClick = { onPreset(key) },
-                    label = { Text(presetLabel(strings, key)) }
+                    selected = preset == key
                 )
             }
         }

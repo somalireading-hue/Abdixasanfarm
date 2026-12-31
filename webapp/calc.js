@@ -89,6 +89,7 @@
       categories: [], txs: [], investments: [], assets: [], groups: [], animals: [], movements: [],
       health: [], feeds: [], fields: [], cycles: [], harvests: [], expenses: [], incomes: [],
       customers: [], suppliers: [], loans: [], loanPayments: [], payments: [], audit: [],
+      workers: [], salaryPayments: [],
       seq: 1000
     };
     EXPENSE_SEED.forEach(function (c, i) { state.categories.push({ id: ++state.seq, name: c[1], kind: "EXPENSE", systemKey: c[0], isCustom: false, active: true, sortOrder: i }); });
@@ -522,6 +523,83 @@
     log(state, "HealthRecord", id, "DELETE", h.type);
   }
 
+
+  // ---- workers & monthly salaries ----
+  function salaryPaidForMonth(state, workerId, monthKey) {
+    return state.salaryPayments.some(function (p) { return p.workerId === workerId && p.monthKey === monthKey; });
+  }
+  function addWorker(state, o) {
+    if (!o.name || !String(o.name).trim()) throw new Error("Worker name is required");
+    if (!(o.monthlySalaryMinor >= 0)) throw new Error("Salary cannot be negative");
+    var id = nextId(state);
+    state.workers.push({
+      id: id, name: String(o.name).trim(), role: o.role || "", phone: o.phone || "",
+      monthlySalaryMinor: o.monthlySalaryMinor || 0, startDate: o.startDate || todayISO(),
+      status: o.status || "ACTIVE", notes: o.notes || ""
+    });
+    log(state, "Worker", id, "CREATE", o.name);
+    return id;
+  }
+  function updateWorker(state, id, patch) {
+    var w = state.workers.find(function (x) { return x.id === id; });
+    if (!w) throw new Error("Worker not found");
+    Object.assign(w, patch);
+    log(state, "Worker", id, "UPDATE", w.name);
+  }
+  function deleteSalaryPayment(state, id) {
+    var pay = state.salaryPayments.find(function (x) { return x.id === id; });
+    if (!pay) return;
+    if (pay.expenseId) deleteExpense(state, pay.expenseId);
+    state.salaryPayments = state.salaryPayments.filter(function (x) { return x.id !== id; });
+    log(state, "SalaryPayment", id, "DELETE", pay.monthKey);
+  }
+  function deleteWorker(state, id) {
+    var w = state.workers.find(function (x) { return x.id === id; });
+    if (!w) return;
+    state.salaryPayments.filter(function (x) { return x.workerId === id; }).slice().forEach(function (x) { deleteSalaryPayment(state, x.id); });
+    state.workers = state.workers.filter(function (x) { return x.id !== id; });
+    log(state, "Worker", id, "DELETE", w.name);
+  }
+  function recordSalaryPayment(state, o) {
+    if (!(o.amountMinor > 0)) throw new Error("Amount must be greater than zero");
+    if (!/^\d{4}-\d{2}$/.test(o.monthKey || "")) throw new Error("Month must be in YYYY-MM format");
+    var worker = state.workers.find(function (x) { return x.id === o.workerId; });
+    if (!worker) throw new Error("Worker not found");
+    if (salaryPaidForMonth(state, o.workerId, o.monthKey)) {
+      throw new Error("Salary already recorded for " + worker.name + " in " + o.monthKey);
+    }
+    var cat = catByKey(state, "EXPENSE", "salaries");
+    var expId = addExpense(state, {
+      categoryId: cat ? cat.id : 0, amountMinor: o.amountMinor, date: o.date,
+      description: "Salary: " + worker.name + " (" + o.monthKey + ")", supplier: worker.name,
+      paymentMethod: o.paymentMethod || "Cash", notes: o.notes || ""
+    });
+    var exp = state.expenses.find(function (x) { return x.id === expId; });
+    var id = nextId(state);
+    state.salaryPayments.push({
+      id: id, workerId: o.workerId, amountMinor: o.amountMinor, date: o.date, monthKey: o.monthKey,
+      paymentMethod: o.paymentMethod || "Cash", txId: exp ? exp.txId : 0, expenseId: expId, notes: o.notes || ""
+    });
+    log(state, "SalaryPayment", id, "CREATE", o.monthKey + " " + o.amountMinor);
+    return id;
+  }
+  function updateSalaryPayment(state, id, patch) {
+    var pay = state.salaryPayments.find(function (x) { return x.id === id; });
+    if (!pay) throw new Error("Salary payment not found");
+    if (!(patch.amountMinor > 0)) throw new Error("Amount must be greater than zero");
+    if (!/^\d{4}-\d{2}$/.test(patch.monthKey || "")) throw new Error("Month must be in YYYY-MM format");
+    var dup = state.salaryPayments.find(function (x) { return x.id !== id && x.workerId === pay.workerId && x.monthKey === patch.monthKey; });
+    if (dup) throw new Error("Salary already recorded for this worker in " + patch.monthKey);
+    Object.assign(pay, patch);
+    var worker = state.workers.find(function (x) { return x.id === pay.workerId; });
+    var desc = "Salary: " + (worker ? worker.name : "Worker") + " (" + pay.monthKey + ")";
+    var exp = state.expenses.find(function (x) { return x.id === pay.expenseId; });
+    if (exp) { exp.amountMinor = pay.amountMinor; exp.date = pay.date; exp.description = desc; exp.paymentMethod = pay.paymentMethod; exp.notes = pay.notes || ""; }
+    var tx = exp ? txById(state, exp.txId) : null;
+    if (tx) { tx.amountMinor = pay.amountMinor; tx.date = pay.date; tx.description = desc; tx.paymentMethod = pay.paymentMethod; }
+    log(state, "SalaryPayment", id, "UPDATE", pay.monthKey);
+  }
+
   function rememberParty(state, listName, name) {
     name = String(name || "").trim();
     if (!name) return;
@@ -661,7 +739,11 @@
     sellLivestock: sellLivestock, deleteMovement: deleteMovement,
     addFeed: addFeed, deleteFeed: deleteFeed, addHealth: addHealth, deleteHealth: deleteHealth,
     countForGroup: countForGroup, totalCount: totalCount,
-    rememberParty: rememberParty, summarize: summarize, buildCsv: buildCsv, csvEscape: csvEscape
+    rememberParty: rememberParty,
+    addWorker: addWorker, updateWorker: updateWorker, deleteWorker: deleteWorker,
+    recordSalaryPayment: recordSalaryPayment, updateSalaryPayment: updateSalaryPayment,
+    deleteSalaryPayment: deleteSalaryPayment, salaryPaidForMonth: salaryPaidForMonth,
+    summarize: summarize, buildCsv: buildCsv, csvEscape: csvEscape
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   global.FarmCalc = api;

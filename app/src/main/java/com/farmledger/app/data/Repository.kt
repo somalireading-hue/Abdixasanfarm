@@ -35,6 +35,8 @@ data class AllData(
     val customers: List<CustomerEntity> = emptyList(),
     val suppliers: List<SupplierEntity> = emptyList(),
     val audit: List<AuditLogEntity> = emptyList(),
+    val workers: List<WorkerEntity> = emptyList(),
+    val salaryPayments: List<SalaryPaymentEntity> = emptyList(),
     val settings: Map<String, String> = emptyMap()
 )
 
@@ -77,6 +79,8 @@ class FarmRepository(
     private val loanPaymentDao = db.loanPaymentDao()
     private val paymentDao = db.paymentRecordDao()
     private val auditDao = db.auditDao()
+    private val workerDao = db.workerDao()
+    private val salaryPaymentDao = db.salaryPaymentDao()
 
     private suspend fun <T> inTx(block: suspend () -> T): T = db.withTransaction { block() }
 
@@ -117,6 +121,8 @@ class FarmRepository(
             customers = customerDao.all(),
             suppliers = supplierDao.all(),
             audit = auditDao.recent(200),
+            workers = workerDao.all(),
+            salaryPayments = salaryPaymentDao.all(),
             settings = settingDao.all().associate { it.key to it.value }
         )
     }
@@ -1033,6 +1039,119 @@ class FarmRepository(
         if (supplierDao.all().none { it.name.equals(clean, ignoreCase = true) }) {
             supplierDao.insert(SupplierEntity(name = clean))
         }
+    }
+
+
+    // ------------------------------------------------------------ workers & salaries
+    suspend fun addWorker(worker: WorkerEntity): Long = inTx {
+        require(worker.monthlySalaryMinor >= 0) { "Salary cannot be negative" }
+        require(worker.name.isNotBlank()) { "Worker name is required" }
+        val id = workerDao.insert(worker)
+        log("Worker", id, "CREATE", null, worker.name)
+        id
+    }
+
+    suspend fun updateWorker(worker: WorkerEntity) = inTx {
+        val before = workerDao.byId(worker.id) ?: throw IllegalArgumentException("Worker not found")
+        workerDao.update(worker)
+        log("Worker", worker.id, "UPDATE", before, worker)
+    }
+
+    suspend fun deleteWorker(id: Long) = inTx {
+        val before = workerDao.byId(id) ?: return@inTx
+        for (pay in salaryPaymentDao.byWorker(id)) {
+            if (pay.expenseId != 0L) expenseDao.delete(pay.expenseId)
+            if (pay.txId != 0L) txDao.delete(pay.txId)
+            salaryPaymentDao.delete(pay.id)
+        }
+        workerDao.delete(id)
+        log("Worker", id, "DELETE", before, null)
+    }
+
+    suspend fun salaryPaidForMonth(workerId: Long, monthKey: String): Boolean =
+        salaryPaymentDao.forMonth(workerId, monthKey) != null
+
+    /**
+     * Records one worker's salary for one month (yyyy-MM). Creates exactly
+     * one OPERATING_EXPENSE transaction + expense row (Workers' salaries),
+     * so the payment reduces profit and cash once. Duplicate payment for
+     * the same worker + month is rejected (edit/delete the existing one).
+     */
+    suspend fun recordSalaryPayment(
+        workerId: Long, amountMinor: Long, epochDay: Long, monthKey: String,
+        paymentMethod: String, notes: String
+    ): Long = inTx {
+        require(amountMinor > 0) { "Amount must be greater than zero" }
+        require(Regex("""\d{4}-\d{2}""").matches(monthKey)) { "Month must be in YYYY-MM format" }
+        val worker = workerDao.byId(workerId) ?: throw IllegalArgumentException("Worker not found")
+        require(salaryPaymentDao.forMonth(workerId, monthKey) == null) {
+            "Salary already recorded for ${worker.name} in $monthKey"
+        }
+        val cat = categoryDao.allActive().firstOrNull { it.systemKey == "salaries" }
+        val description = "Salary: ${worker.name} ($monthKey)"
+        val txId = txDao.insert(
+            FinancialTransactionEntity(
+                txType = TxType.OPERATING_EXPENSE.name, amountMinor = amountMinor, epochDay = epochDay,
+                categoryId = cat?.id ?: 0L, categoryName = cat?.name ?: "Workers' salaries",
+                description = description, partyName = worker.name, paymentMethod = paymentMethod,
+                relatedType = "SALARY", notes = notes
+            )
+        )
+        val expenseId = expenseDao.insert(
+            ExpenseEntity(
+                txId = txId, categoryId = cat?.id ?: 0L, categoryName = cat?.name ?: "Workers' salaries",
+                amountMinor = amountMinor, epochDay = epochDay, description = description,
+                paymentMethod = paymentMethod, supplier = worker.name, notes = notes
+            )
+        )
+        val id = salaryPaymentDao.insert(
+            SalaryPaymentEntity(
+                workerId = workerId, amountMinor = amountMinor, epochDay = epochDay, monthKey = monthKey,
+                paymentMethod = paymentMethod, txId = txId, expenseId = expenseId, notes = notes
+            )
+        )
+        txDao.update((txDao.byId(txId) ?: error("tx missing")).copy(relatedId = id))
+        log("SalaryPayment", id, "CREATE", null, "$monthKey $amountMinor")
+        id
+    }
+
+    suspend fun updateSalaryPayment(payment: SalaryPaymentEntity) = inTx {
+        val before = salaryPaymentDao.byId(payment.id) ?: throw IllegalArgumentException("Salary payment not found")
+        require(payment.amountMinor > 0) { "Amount must be greater than zero" }
+        require(Regex("""\d{4}-\d{2}""").matches(payment.monthKey)) { "Month must be in YYYY-MM format" }
+        val existing = salaryPaymentDao.forMonth(payment.workerId, payment.monthKey)
+        require(existing == null || existing.id == payment.id) {
+            "Salary already recorded for this worker in ${payment.monthKey}"
+        }
+        val worker = workerDao.byId(payment.workerId)
+        val description = "Salary: ${worker?.name ?: "Worker"} (${payment.monthKey})"
+        salaryPaymentDao.update(payment)
+        expenseDao.byId(before.expenseId)?.let { exp ->
+            expenseDao.update(
+                exp.copy(
+                    amountMinor = payment.amountMinor, epochDay = payment.epochDay,
+                    description = description, paymentMethod = payment.paymentMethod, notes = payment.notes
+                )
+            )
+        }
+        txDao.byId(before.txId)?.let { tx ->
+            txDao.update(
+                tx.copy(
+                    amountMinor = payment.amountMinor, epochDay = payment.epochDay,
+                    description = description, paymentMethod = payment.paymentMethod, notes = payment.notes,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+        }
+        log("SalaryPayment", payment.id, "UPDATE", before, payment)
+    }
+
+    suspend fun deleteSalaryPayment(id: Long) = inTx {
+        val before = salaryPaymentDao.byId(id) ?: return@inTx
+        if (before.expenseId != 0L) expenseDao.delete(before.expenseId)
+        if (before.txId != 0L) txDao.delete(before.txId)
+        salaryPaymentDao.delete(id)
+        log("SalaryPayment", id, "DELETE", before, null)
     }
 
     // ------------------------------------------------------------ backup/restore

@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
@@ -30,9 +31,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         LoanPaymentEntity::class,
         PaymentRecordEntity::class,
         AttachmentEntity::class,
-        AuditLogEntity::class
+        AuditLogEntity::class,
+        WorkerEntity::class,
+        SalaryPaymentEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class FarmDatabase : RoomDatabase() {
@@ -59,8 +62,32 @@ abstract class FarmDatabase : RoomDatabase() {
     abstract fun paymentRecordDao(): PaymentRecordDao
     abstract fun attachmentDao(): AttachmentDao
     abstract fun auditDao(): AuditDao
+    abstract fun workerDao(): WorkerDao
+    abstract fun salaryPaymentDao(): SalaryPaymentDao
 
     companion object {
+        /**
+         * v1 -> v2 (Workers): adds worker + salary_payment tables only.
+         * Column definitions mirror the entities exactly; no existing data
+         * is touched, and no indexes are added on the new tables.
+         */
+        val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `worker` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`name` TEXT NOT NULL, `role` TEXT NOT NULL, `phone` TEXT NOT NULL, " +
+                        "`monthlySalaryMinor` INTEGER NOT NULL, `startEpochDay` INTEGER NOT NULL, " +
+                        "`status` TEXT NOT NULL, `notes` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `salary_payment` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`workerId` INTEGER NOT NULL, `amountMinor` INTEGER NOT NULL, `epochDay` INTEGER NOT NULL, " +
+                        "`monthKey` TEXT NOT NULL, `paymentMethod` TEXT NOT NULL, `txId` INTEGER NOT NULL, " +
+                        "`expenseId` INTEGER NOT NULL, `notes` TEXT NOT NULL)"
+                )
+            }
+        }
+
         @Volatile
         private var instance: FarmDatabase? = null
 
@@ -75,6 +102,7 @@ abstract class FarmDatabase : RoomDatabase() {
                     FarmDatabase::class.java,
                     "farmledger.db"
                 )
+                    .addMigrations(MIGRATION_1_2)
                     // NOTE: no destructive migration fallback — schema changes ship
                     // with explicit migrations so farm history is never wiped.
                     .addCallback(object : Callback() {

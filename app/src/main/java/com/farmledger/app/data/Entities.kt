@@ -410,3 +410,36 @@ object SeedData {
         return out
     }
 }
+
+/** A farm worker paid a monthly salary. Added in schema v2. */
+@Entity(tableName = "worker")
+data class WorkerEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val name: String,
+    val role: String = "",
+    val phone: String = "",
+    val monthlySalaryMinor: Long = 0L,
+    val startEpochDay: Long = 0L,
+    val status: String = "ACTIVE", // ACTIVE, LEFT
+    val notes: String = "",
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+/**
+ * One monthly salary payment for a worker. monthKey is "yyyy-MM" (the month
+ * being paid for). Each payment creates exactly one OPERATING_EXPENSE
+ * transaction (category: Workers' salaries) + one expense row, so salaries
+ * flow through profit/cash like any other operating expense — once only.
+ */
+@Entity(tableName = "salary_payment")
+data class SalaryPaymentEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val workerId: Long,
+    val amountMinor: Long,
+    val epochDay: Long,
+    val monthKey: String,
+    val paymentMethod: String = "Cash",
+    val txId: Long = 0L,
+    val expenseId: Long = 0L,
+    val notes: String = ""
+)

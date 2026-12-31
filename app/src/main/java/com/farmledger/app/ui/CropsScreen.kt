@@ -48,7 +48,8 @@ fun CropsScreen(
     repo: FarmRepository,
     strings: UiStrings,
     refreshKey: Int,
-    onChanged: () -> Unit
+    onChanged: () -> Unit,
+    onOpenWorkers: () -> Unit = {}
 ) {
     val data = rememberAllData(repo, refreshKey)
     val scope = rememberCoroutineScope()
@@ -87,6 +88,10 @@ fun CropsScreen(
                     Icon(Icons.Filled.Add, contentDescription = null); Text(strings("crop_cycles"))
                 }
             }
+            OutlinedButton(onClick = { onOpenWorkers() }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
+                Text("👥 " + strings("workers") + " — " + strings("monthly_salary"))
+            }
+            Spacer(Modifier.height(4.dp))
             Text(
                 "Seeds, fertilizer, labour & irrigation: record them in Expenses and link the crop cycle. Crop sales: record in Income and link the cycle.",
                 style = MaterialTheme.typography.bodySmall,

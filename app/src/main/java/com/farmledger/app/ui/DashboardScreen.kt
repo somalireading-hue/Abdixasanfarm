@@ -1,5 +1,6 @@
 package com.farmledger.app.ui
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,10 +11,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Button
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -24,9 +25,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.farmledger.app.data.FarmRepository
 import com.farmledger.app.domain.Dates
 import com.farmledger.app.domain.FinanceCalculator
+import com.farmledger.app.domain.Money
+import kotlin.math.abs
 
 @Composable
 fun DashboardScreen(
@@ -52,107 +56,123 @@ fun DashboardScreen(
     val ledger = repo.toLedger(data)
     val s = FinanceCalculator.summarize(ledger, range.first, range.second)
     val profile = data.profile
-    val profitColor = if (s.operatingProfitMinor >= 0) Color(0xFF2E7D32) else Color(0xFFC62828)
-    val profitValue = moneyText(s.operatingProfitMinor, profile) +
-        if (s.operatingProfitMinor >= 0) "  ▲" else "  ▼"
 
-    LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+    fun compact(minor: Long): String =
+        Money.formatCompact(minor, profile.currencySymbol, profile.currencyCode)
+
+    val profitLine: String = if (s.operatingProfitMinor >= 0) {
+        "${strings("hero_profit")} +${compact(s.operatingProfitMinor)}"
+    } else {
+        "${strings("hero_loss")} -${compact(abs(s.operatingProfitMinor))}"
+    }
+    val livestockValue: String = if (s.livestockBySpecies.size == 1) {
+        val (species, count) = s.livestockBySpecies.entries.first()
+        "$count ${species.lowercase()}"
+    } else {
+        "${s.livestockCount} ${strings("animals").lowercase()}"
+    }
+
+    LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
         item {
-            Spacer(Modifier.height(8.dp))
-            Text(profile.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(14.dp))
+            Text(profile.name, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.ExtraBold)
             if (profile.location.isNotBlank()) {
                 Text(profile.location, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(14.dp))
             PeriodSelector(strings, preset, { preset = it }, customFrom, { customFrom = it }, customTo, { customTo = it })
-            Spacer(Modifier.height(10.dp))
-            Text("${strings("period_label")}: ${presetLabel(strings, preset)}", style = MaterialTheme.typography.labelLarge)
+            Spacer(Modifier.height(16.dp))
+            // Large green summary card (cash + operating result), as in the design.
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(26.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF1F6B3A))
+            ) {
+                Column(modifier = Modifier.padding(22.dp)) {
+                    Text(
+                        strings("cash_balance"),
+                        color = Color.White.copy(alpha = 0.85f),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        compact(s.cashBalanceMinor),
+                        color = Color.White,
+                        fontSize = 42.sp,
+                        lineHeight = 48.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        profitLine,
+                        color = Color.White.copy(alpha = 0.92f),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                StatCard(strings("total_income"), compact(s.operatingIncomeMinor), Modifier.weight(1f), Color(0xFF1F6B3A))
+                StatCard(strings("total_opex"), compact(s.operatingExpensesMinor), Modifier.weight(1f), Color(0xFFC62828))
+            }
             Spacer(Modifier.height(12.dp))
-        }
-        item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatCard(
-                    label = strings("cash_balance"),
-                    value = moneyText(s.cashBalanceMinor, profile),
-                    modifier = Modifier.weight(1f),
-                    sub = "${strings("opening_balance")}: ${moneyText(profile.openingCashMinor, profile)}"
-                )
-                StatCard(
-                    label = strings("operating_profit"),
-                    value = profitValue,
-                    modifier = Modifier.weight(1f),
-                    accent = profitColor,
-                    sub = "${strings("total_income")} − ${strings("total_opex")}"
-                )
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                StatCard(strings("total_capital"), compact(s.capitalContributedMinor), Modifier.weight(1f))
+                StatCard(strings("livestock"), livestockValue, Modifier.weight(1f))
             }
             Spacer(Modifier.height(10.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatCard(strings("total_capital"), moneyText(s.capitalContributedMinor, profile), Modifier.weight(1f))
-                StatCard(strings("total_additional_inv"), moneyText(s.additionalInvestmentsMinor, profile), Modifier.weight(1f))
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatCard(strings("total_income"), moneyText(s.operatingIncomeMinor, profile), Modifier.weight(1f), Color(0xFF2E7D32))
-                StatCard(strings("total_opex"), moneyText(s.operatingExpensesMinor, profile), Modifier.weight(1f), Color(0xFFC62828))
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatCard(strings("total_livestock_purchases"), moneyText(s.livestockPurchasesMinor, profile), Modifier.weight(1f))
-                StatCard(strings("total_asset_purchases"), moneyText(s.assetPurchaseValueMinor, profile), Modifier.weight(1f))
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatCard(strings("livestock_sales_t"), moneyText(s.livestockSalesMinor, profile), Modifier.weight(1f))
-                StatCard(strings("crop_sales_t"), moneyText(s.cropSalesMinor, profile), Modifier.weight(1f))
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatCard(
-                    strings("current_livestock"), "${s.livestockCount}",
-                    Modifier.weight(1f),
-                    sub = s.livestockBySpecies.entries.joinToString(" · ") { "${it.key}: ${it.value}" }.ifBlank { "—" }
-                )
-                StatCard(strings("est_livestock_value"), moneyText(s.estimatedLivestockValueMinor, profile), Modifier.weight(1f))
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatCard(strings("est_asset_value"), moneyText(s.estimatedAssetValueMinor, profile), Modifier.weight(1f))
-                StatCard(
-                    strings("outstanding_loans"), moneyText(s.loansOutstandingMinor, profile),
-                    Modifier.weight(1f),
-                    sub = "${strings("outstanding_receivables")}: ${moneyText(s.receivablesOutstandingMinor, profile)}"
-                )
-            }
-            Spacer(Modifier.height(6.dp))
             Text(
                 strings("money_note"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
             )
         }
         item {
             SectionTitle(strings("quick_actions"))
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { onQuick("investment") }, modifier = Modifier.weight(1f)) { Text("➕ ${strings("add_investment")}") }
-                    Button(onClick = { onQuick("livestock") }, modifier = Modifier.weight(1f)) { Text("🐐 ${strings("add_livestock")}") }
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { onQuick("expense") }, modifier = Modifier.weight(1f)) { Text("🧾 ${strings("record_expense")}") }
-                    Button(onClick = { onQuick("income") }, modifier = Modifier.weight(1f)) { Text("💵 ${strings("record_income")}") }
-                }
-                OutlinedButton(onClick = { onQuick("livesale") }, modifier = Modifier.fillMaxWidth()) {
-                    Text("🐄 ${strings("record_sale")}")
-                }
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                PillButton(strings("qa_expense"), { onQuick("expense") }, filled = true)
+                PillButton(strings("qa_sale"), { onQuick("livesale") })
+                PillButton(strings("qa_animal"), { onQuick("livestock") })
+                PillButton(strings("qa_income"), { onQuick("income") })
+                PillButton(strings("qa_investment"), { onQuick("investment") })
+            }
+        }
+        item {
+            Spacer(Modifier.height(14.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                StatCard(strings("total_additional_inv"), compact(s.additionalInvestmentsMinor), Modifier.weight(1f))
+                StatCard(strings("total_livestock_purchases"), compact(s.livestockPurchasesMinor), Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                StatCard(strings("total_asset_purchases"), compact(s.assetPurchaseValueMinor), Modifier.weight(1f),
+                    sub = "${strings("est_asset_value")}: ${compact(s.estimatedAssetValueMinor)}")
+                StatCard(strings("est_livestock_value"), compact(s.estimatedLivestockValueMinor), Modifier.weight(1f),
+                    sub = "${strings("opening_balance")}: ${compact(profile.openingCashMinor)}")
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                StatCard(strings("livestock_sales_t"), compact(s.livestockSalesMinor), Modifier.weight(1f))
+                StatCard(strings("crop_sales_t"), compact(s.cropSalesMinor), Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                StatCard(strings("outstanding_loans"), compact(s.loansOutstandingMinor), Modifier.weight(1f))
+                StatCard(strings("outstanding_receivables"), compact(s.receivablesOutstandingMinor), Modifier.weight(1f))
             }
         }
         item {
             SectionTitle(strings("income_expenses_chart"))
             Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp)) {
+                Column(modifier = Modifier.padding(16.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Text("■ ${strings("total_income")}", color = Color(0xFF2E7D32), style = MaterialTheme.typography.labelMedium)
+                        Text("■ ${strings("total_income")}", color = Color(0xFF1F6B3A), style = MaterialTheme.typography.labelMedium)
                         Text("■ ${strings("total_opex")}", color = Color(0xFFC62828), style = MaterialTheme.typography.labelMedium)
                         Text("■ ${strings("total_additional_inv")}", color = Color(0xFF1565C0), style = MaterialTheme.typography.labelMedium)
                     }
@@ -161,11 +181,11 @@ fun DashboardScreen(
             }
             SectionTitle(strings("breakdown") + " — ${strings("total_opex")}")
             Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp)) { BreakdownBars(s.expensesByCategory, profile) }
+                Column(modifier = Modifier.padding(16.dp)) { BreakdownBars(s.expensesByCategory, profile) }
             }
             SectionTitle(strings("breakdown") + " — ${strings("total_income")}")
             Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp)) { BreakdownBars(s.incomeByCategory, profile) }
+                Column(modifier = Modifier.padding(16.dp)) { BreakdownBars(s.incomeByCategory, profile) }
             }
             SectionTitle(strings("recent_activity"))
         }
@@ -175,7 +195,7 @@ fun DashboardScreen(
         } else {
             items(recent) { tx ->
                 Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Row(modifier = Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(tx.description.ifBlank { tx.txType }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                             Text("${tx.txType} · ${Dates.format(tx.epochDay)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

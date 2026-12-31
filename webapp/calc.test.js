@@ -120,4 +120,27 @@ assert.ok(C.buildCsv(["A", "B"], [["1", "x,y"]]).includes('1,"x,y"')); passed++;
 assert.deepStrictEqual(C.presetRange("all"), [null, null]); passed++;
 assert.deepStrictEqual(C.presetRange("today"), [today, today]); passed++;
 
+// Workers: monthly salary flow
+{
+  const wState = C.createState();
+  const wid = C.addWorker(wState, { name: "Amina Ali", role: "Farm hand", phone: "063", monthlySalaryMinor: 50000, startDate: today });
+  C.recordSalaryPayment(wState, { workerId: wid, amountMinor: 50000, date: today, monthKey: "2026-12", paymentMethod: "Cash" });
+  let ws = C.summarize(wState, null, null);
+  eq(ws.operatingExpensesMinor, 50000, "Salary is one operating expense");
+  eq(ws.expensesByCategory["Workers' salaries"], 50000, "Salary category breakdown");
+  eq(C.salaryPaidForMonth(wState, wid, "2026-12"), true, "Paid flag for month");
+  throws(() => C.recordSalaryPayment(wState, { workerId: wid, amountMinor: 50000, date: today, monthKey: "2026-12" }), "Duplicate month salary rejected");
+  C.recordSalaryPayment(wState, { workerId: wid, amountMinor: 50000, date: today, monthKey: "2027-01", paymentMethod: "Mobile money" });
+  ws = C.summarize(wState, null, null);
+  eq(ws.operatingExpensesMinor, 100000, "Two monthly salaries = $1,000 expenses");
+  const jan = wState.salaryPayments.find(p => p.monthKey === "2027-01");
+  C.deleteSalaryPayment(wState, jan.id);
+  ws = C.summarize(wState, null, null);
+  eq(ws.operatingExpensesMinor, 50000, "Deleting salary removes its expense once");
+  C.deleteWorker(wState, wid);
+  eq(wState.workers.length, 0, "Worker deleted");
+  eq(wState.salaryPayments.length, 0, "Worker payments deleted with worker");
+  eq(C.summarize(wState, null, null).operatingExpensesMinor, 0, "Expenses cleared after worker deletion");
+}
+
 console.log("All " + passed + " web calculation assertions passed.");

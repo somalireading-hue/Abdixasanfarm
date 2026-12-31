@@ -45,6 +45,12 @@ jobs:
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
 
+      - name: Download Inter font (falls back to bundled placeholder)
+        run: |
+          mkdir -p app/src/main/res/font
+          curl -fsSL -o app/src/main/res/font/inter.ttf "https://raw.githubusercontent.com/google/fonts/main/ofl/inter/Inter%5Bopsz%2Cwght%5D.ttf" || echo "Inter download failed - using bundled placeholder font"
+          ls -lh app/src/main/res/font/
+
       - name: Set up Gradle 8.7
         uses: gradle/actions/setup-gradle@v3
         with:

@@ -70,6 +70,34 @@ object Money {
         return if (sym.isEmpty()) number else "$sym $number"
     }
 
+    /**
+     * Compact display format matching the redesigned UI: "$6,150" (no decimals
+     * for whole amounts), "$1,234.50" otherwise. Word symbols get a space
+     * ("SlSh 1,200"). Used for display only — storage/calculations unchanged.
+     */
+    fun formatCompact(minor: Long, symbol: String, code: String = ""): String {
+        val upper = code.uppercase(Locale.US)
+        val noMinor = NO_MINOR_CODES.contains(upper)
+        val decimals = when {
+            noMinor -> 0
+            minor % 100L == 0L -> 0
+            else -> 2
+        }
+        val nf = NumberFormat.getInstance(Locale.US)
+        nf.minimumFractionDigits = decimals
+        nf.maximumFractionDigits = decimals
+        val negative = minor < 0
+        val value = kotlin.math.abs(BigDecimal.valueOf(minor).movePointLeft(2).toDouble())
+        val number = nf.format(value)
+        val sym = symbol.trim()
+        val prefix = when {
+            sym.isEmpty() -> ""
+            sym.length <= 1 -> sym
+            else -> "$sym "
+        }
+        return (if (negative) "-" else "") + prefix + number
+    }
+
     /** USD default formatting used in pure tests / CSV plain numbers. */
     fun formatPlain(minor: Long): String = minorToPlain(minor)
 
