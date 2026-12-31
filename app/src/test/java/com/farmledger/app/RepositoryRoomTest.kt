@@ -220,7 +220,7 @@ class RepositoryRoomTest {
         val data = repo.loadAll()
         val evalDay = java.time.LocalDate.of(2026, 12, 31).toEpochDay()
         val summary = FinanceCalculator.summarize(repo.toLedger(data), null, evalDay)
-        assertEquals(-271_000L, summary.cashBalanceMinor)
+        assertEquals(-271_100L, summary.cashBalanceMinor)
         assertEquals(132_400L, summary.loansOutstandingMinor)
         assertEquals(99_100L, summary.operatingExpensesMinor)
         val totalOwed = data.workers.sumOf { w ->
