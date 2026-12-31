@@ -1,0 +1,466 @@
+package com.farmledger.app.ui
+
+import android.app.DatePickerDialog
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import com.farmledger.app.data.AllData
+import com.farmledger.app.data.FarmProfileEntity
+import com.farmledger.app.data.FarmRepository
+import com.farmledger.app.domain.Dates
+import com.farmledger.app.domain.Money
+import com.farmledger.app.domain.MonthBucket
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.time.LocalDate
+
+@Composable
+fun rememberAllData(repo: FarmRepository, refreshKey: Int): AllData? {
+    val state = produceState<AllData?>(initialValue = null, repo, refreshKey) {
+        value = withContext(Dispatchers.IO) { runCatching { repo.loadAll() }.getOrNull() }
+    }
+    return state.value
+}
+
+fun moneyText(minor: Long, profile: FarmProfileEntity): String =
+    Money.format(minor, profile.currencySymbol, profile.currencyCode)
+
+@Composable
+fun LabeledField(
+    value: String,
+    onChange: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    singleLine: Boolean = true,
+    isError: Boolean = false,
+    supporting: String? = null
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        label = { Text(label) },
+        modifier = modifier.fillMaxWidth(),
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+        singleLine = singleLine,
+        isError = isError,
+        supportingText = supporting?.let { { Text(it) } }
+    )
+}
+
+@Composable
+fun MoneyField(
+    value: String,
+    onChange: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    isError: Boolean = false
+) {
+    LabeledField(
+        value = value, onChange = onChange, label = label, modifier = modifier,
+        keyboardType = KeyboardType.Decimal, isError = isError
+    )
+}
+
+@Composable
+fun DateField(
+    epochDayText: String,
+    onChange: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    isError: Boolean = false
+) {
+    val context = LocalContext.current
+    Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(
+            value = epochDayText,
+            onValueChange = onChange,
+            label = { Text("$label (YYYY-MM-DD)") },
+            modifier = Modifier.weight(1f),
+            singleLine = true,
+            isError = isError,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text)
+        )
+        Spacer(Modifier.width(6.dp))
+        IconButton(onClick = {
+            val parsed = Dates.parse(epochDayText) ?: Dates.todayEpochDay()
+            val date = LocalDate.ofEpochDay(parsed)
+            DatePickerDialog(
+                context,
+                { _, y, m, d ->
+                    onChange(String.format("%04d-%02d-%02d", y, m + 1, d))
+                },
+                date.year, date.monthValue - 1, date.dayOfMonth
+            ).show()
+        }) {
+            Icon(Icons.Filled.DateRange, contentDescription = label)
+        }
+    }
+}
+
+@Composable
+fun rememberDateText(initialDay: Long = Dates.todayEpochDay()): MutableState<String> =
+    remember(initialDay) { mutableStateOf(Dates.format(initialDay)) }
+
+@Composable
+fun ChoiceRow(
+    options: List<String>,
+    selected: String,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        options.forEach { opt ->
+            FilterChip(
+                selected = opt == selected,
+                onClick = { onSelect(opt) },
+                label = { Text(opt) }
+            )
+        }
+    }
+}
+
+@Composable
+fun DropdownField(
+    label: String,
+    selectedText: String,
+    options: List<Pair<String, String>>, // value -> display
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box(modifier = modifier) {
+        OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
+            Text(if (selectedText.isBlank()) label else "$label: $selectedText")
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { (value, display) ->
+                DropdownMenuItem(text = { Text(display) }, onClick = {
+                    onSelect(value)
+                    expanded = false
+                })
+            }
+        }
+    }
+}
+
+@Composable
+fun PhotoField(
+    path: String,
+    onPath: (String) -> Unit,
+    strings: UiStrings,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            try {
+                val dir = File(context.filesDir, "photos").apply { mkdirs() }
+                val dest = File(dir, "photo_${System.currentTimeMillis()}.jpg")
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    dest.outputStream().use { out -> input.copyTo(out) }
+                }
+                onPath(dest.absolutePath)
+            } catch (e: Exception) {
+                // Keep form usable without a photo.
+            }
+        }
+    }
+    Column(modifier = modifier.fillMaxWidth()) {
+        Text("${strings("receipt_photo")} (${strings("optional")})", style = MaterialTheme.typography.labelLarge)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Button(onClick = { launcher.launch("image/*") }) { Text(strings("choose_photo")) }
+            if (path.isNotBlank()) {
+                Spacer(Modifier.width(8.dp))
+                TextButton(onClick = { onPath("") }) { Text(strings("delete")) }
+            }
+        }
+        if (path.isNotBlank() && File(path).exists()) {
+            val bitmap = remember(path) { BitmapFactory.decodeFile(path) }
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap.asImageBitmap(),
+                    contentDescription = strings("photo"),
+                    modifier = Modifier.fillMaxWidth().height(160.dp).padding(top = 6.dp),
+                    contentScale = ContentScale.Crop
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun ConfirmDeleteDialog(
+    strings: UiStrings,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(strings("confirm_delete")) },
+        text = { Text(strings("confirm_delete_body")) },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Icon(Icons.Filled.Delete, contentDescription = null)
+                Spacer(Modifier.width(4.dp))
+                Text(strings("delete"))
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(strings("cancel")) } }
+    )
+}
+
+@Composable
+fun EmptyState(text: String) {
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        Text(text, modifier = Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+fun SectionTitle(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier.padding(top = 16.dp, bottom = 8.dp)
+    )
+}
+
+@Composable
+fun StatCard(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    accent: Color? = null,
+    sub: String? = null
+) {
+    Card(modifier = modifier, elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                value,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = accent ?: MaterialTheme.colorScheme.onSurface
+            )
+            if (!sub.isNullOrBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+fun ErrorBanner(message: String?) {
+    if (!message.isNullOrBlank()) {
+        Card(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+        ) {
+            Text(message, modifier = Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onErrorContainer)
+        }
+    }
+}
+
+@Composable
+fun FormActions(
+    strings: UiStrings,
+    saving: Boolean,
+    onCancel: () -> Unit,
+    onSave: () -> Unit,
+    saveLabel: String? = null
+) {
+    Row(modifier = Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f), enabled = !saving) {
+            Text(strings("cancel"))
+        }
+        Button(onClick = onSave, modifier = Modifier.weight(1f), enabled = !saving) {
+            Text(saveLabel ?: strings("save"))
+        }
+    }
+}
+
+/** Simple bar chart for monthly income / expenses / investments (no chart library needed). */
+@Composable
+fun MonthlyBarChart(months: List<MonthBucket>, profile: FarmProfileEntity) {
+    if (months.isEmpty()) return
+    val maxVal = months.maxOf { m -> maxOf(m.incomeMinor, m.expenseMinor, m.investmentMinor) }.coerceAtLeast(1L)
+    val shown = months.takeLast(12)
+    Column {
+        Canvas(modifier = Modifier.fillMaxWidth().height(170.dp).padding(top = 8.dp)) {
+            val w = size.width
+            val h = size.height
+            val groupW = w / shown.size.coerceAtLeast(1)
+            val barW = (groupW * 0.22f).coerceAtLeast(2f)
+            shown.forEachIndexed { i, m ->
+                val x0 = i * groupW + groupW * 0.12f
+                fun bar(value: Long, offset: Float, color: Color) {
+                    val bh = (value.toFloat() / maxVal.toFloat()) * (h - 18f)
+                    if (value > 0) {
+                        drawRect(
+                            color = color,
+                            topLeft = Offset(x0 + offset, h - bh),
+                            size = Size(barW, bh)
+                        )
+                    }
+                }
+                bar(m.incomeMinor, 0f, Color(0xFF2E7D32))
+                bar(m.expenseMinor, barW + 2f, Color(0xFFC62828))
+                bar(m.investmentMinor, (barW + 2f) * 2, Color(0xFF1565C0))
+            }
+        }
+        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+            shown.forEach { m ->
+                Text(
+                    "${m.label}  ",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        val last = shown.last()
+        Text(
+            "${last.label}: ${moneyText(last.incomeMinor, profile)} / ${moneyText(last.expenseMinor, profile)}",
+            style = MaterialTheme.typography.bodySmall
+        )
+    }
+}
+
+@Composable
+fun BreakdownBars(values: Map<String, Long>, profile: FarmProfileEntity) {
+    if (values.isEmpty()) {
+        Text("—", style = MaterialTheme.typography.bodyMedium)
+        return
+    }
+    val maxVal = values.values.maxOrNull()?.coerceAtLeast(1L) ?: 1L
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
+        values.entries.sortedByDescending { it.value }.forEach { (label, amount) ->
+            Column {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    Text(moneyText(amount, profile), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                }
+                Box(
+                    Modifier.fillMaxWidth().height(10.dp).padding(top = 2.dp)
+                ) {
+                    Box(
+                        Modifier.size(width = 320.dp, height = 10.dp)
+                    ) {
+                        Canvas(modifier = Modifier.fillMaxWidth().height(10.dp)) {
+                            drawRect(
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                size = Size(size.width, size.height)
+                            )
+                            val frac = (amount.toFloat() / maxVal.toFloat()).coerceIn(0f, 1f)
+                            drawRect(
+                                color = Color(0xFF2E7D32),
+                                size = Size(size.width * frac, size.height)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Shared period selector: Today / Week / Month / Year / All / Custom. Returns epoch-day range. */
+@Composable
+fun PeriodSelector(
+    strings: UiStrings,
+    preset: String,
+    onPreset: (String) -> Unit,
+    customFrom: String,
+    onCustomFrom: (String) -> Unit,
+    customTo: String,
+    onCustomTo: (String) -> Unit
+) {
+    Column {
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf("today", "week", "month", "year", "all", "custom").forEach { key ->
+                FilterChip(
+                    selected = preset == key,
+                    onClick = { onPreset(key) },
+                    label = { Text(presetLabel(strings, key)) }
+                )
+            }
+        }
+        if (preset == "custom") {
+            Spacer(Modifier.height(8.dp))
+            DateField(customFrom, onCustomFrom, strings("from"))
+            Spacer(Modifier.height(8.dp))
+            DateField(customTo, onCustomTo, strings("to"))
+        }
+    }
+}
+
+fun presetLabel(strings: UiStrings, preset: String): String = when (preset) {
+    "today" -> strings("today")
+    "week" -> strings("this_week")
+    "month" -> strings("this_month")
+    "year" -> strings("this_year")
+    "custom" -> strings("custom")
+    else -> strings("all_time")
+}

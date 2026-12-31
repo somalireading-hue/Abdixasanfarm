@@ -1,0 +1,1108 @@
+package com.farmledger.app.data
+
+import android.content.Context
+import android.util.Base64
+import androidx.room.withTransaction
+import com.farmledger.app.domain.IncomeSnap
+import com.farmledger.app.domain.LedgerData
+import com.farmledger.app.domain.LivestockCounter
+import com.farmledger.app.domain.LoanSnap
+import com.farmledger.app.domain.MovementSnap
+import com.farmledger.app.domain.MovementType
+import com.farmledger.app.domain.TxSnap
+import com.farmledger.app.domain.TxType
+import org.json.JSONObject
+import java.io.File
+
+data class AllData(
+    val profile: FarmProfileEntity = FarmProfileEntity(),
+    val categories: List<CategoryEntity> = emptyList(),
+    val transactions: List<FinancialTransactionEntity> = emptyList(),
+    val investments: List<InvestmentEntity> = emptyList(),
+    val assets: List<FarmAssetEntity> = emptyList(),
+    val groups: List<LivestockGroupEntity> = emptyList(),
+    val animals: List<LivestockAnimalEntity> = emptyList(),
+    val movements: List<LivestockMovementEntity> = emptyList(),
+    val health: List<HealthRecordEntity> = emptyList(),
+    val feeds: List<FeedRecordEntity> = emptyList(),
+    val fields: List<FieldEntity> = emptyList(),
+    val cycles: List<CropCycleEntity> = emptyList(),
+    val harvests: List<HarvestEntity> = emptyList(),
+    val expenses: List<ExpenseEntity> = emptyList(),
+    val incomes: List<IncomeEntity> = emptyList(),
+    val loans: List<LoanEntity> = emptyList(),
+    val loanPayments: List<LoanPaymentEntity> = emptyList(),
+    val customers: List<CustomerEntity> = emptyList(),
+    val suppliers: List<SupplierEntity> = emptyList(),
+    val audit: List<AuditLogEntity> = emptyList(),
+    val settings: Map<String, String> = emptyMap()
+)
+
+/**
+ * All write operations for FarmLedger.
+ *
+ * Invariants enforced here:
+ *  - Every money record creates exactly ONE financial transaction of the
+ *    correct type, plus its detail row linked by txId. Summaries read the
+ *    transaction ledger (and income detail totals for sales value), so a
+ *    livestock purchase can never also appear as an operating expense.
+ *  - Livestock sales validate available quantity, decrease the herd through
+ *    a SALE movement, and never touch the original PURCHASE movement/tx.
+ *  - Deleting is explicit, audited, and never cascades silently into history
+ *    other than the exact linked rows of that one record.
+ */
+class FarmRepository(
+    private val context: Context,
+    val db: FarmDatabase = FarmDatabase.get(context)
+) {
+    private val profileDao = db.profileDao()
+    private val settingDao = db.settingDao()
+    private val categoryDao = db.categoryDao()
+    private val txDao = db.transactionDao()
+    private val investmentDao = db.investmentDao()
+    private val assetDao = db.assetDao()
+    private val groupDao = db.groupDao()
+    private val animalDao = db.animalDao()
+    private val movementDao = db.movementDao()
+    private val healthDao = db.healthDao()
+    private val feedDao = db.feedDao()
+    private val fieldDao = db.fieldDao()
+    private val cycleDao = db.cropCycleDao()
+    private val harvestDao = db.harvestDao()
+    private val expenseDao = db.expenseDao()
+    private val incomeDao = db.incomeDao()
+    private val customerDao = db.customerDao()
+    private val supplierDao = db.supplierDao()
+    private val loanDao = db.loanDao()
+    private val loanPaymentDao = db.loanPaymentDao()
+    private val paymentDao = db.paymentRecordDao()
+    private val auditDao = db.auditDao()
+
+    private suspend fun <T> inTx(block: suspend () -> T): T = db.withTransaction { block() }
+
+    private suspend fun log(entityType: String, entityId: Long, action: String, before: Any? = null, after: Any? = null) {
+        auditDao.insert(
+            AuditLogEntity(
+                entityType = entityType,
+                entityId = entityId,
+                action = action,
+                beforeJson = before?.toString() ?: "",
+                afterJson = after?.toString() ?: ""
+            )
+        )
+    }
+
+    // ------------------------------------------------------------------ reads
+    suspend fun loadAll(): AllData {
+        val profile = profileDao.get() ?: FarmProfileEntity()
+        val payments = loanPaymentDao.all()
+        return AllData(
+            profile = profile,
+            categories = categoryDao.allActive(),
+            transactions = txDao.all(),
+            investments = investmentDao.all(),
+            assets = assetDao.all(),
+            groups = groupDao.all(),
+            animals = animalDao.all(),
+            movements = movementDao.all(),
+            health = healthDao.all(),
+            feeds = feedDao.all(),
+            fields = fieldDao.all(),
+            cycles = cycleDao.all(),
+            harvests = harvestDao.all(),
+            expenses = expenseDao.all(),
+            incomes = incomeDao.all(),
+            loans = loanDao.all(),
+            loanPayments = payments,
+            customers = customerDao.all(),
+            suppliers = supplierDao.all(),
+            audit = auditDao.recent(200),
+            settings = settingDao.all().associate { it.key to it.value }
+        )
+    }
+
+    suspend fun getSetting(key: String, default: String = ""): String =
+        settingDao.get(key)?.value ?: default
+
+    suspend fun setSetting(key: String, value: String) {
+        settingDao.put(AppSettingEntity(key, value))
+    }
+
+    suspend fun saveProfile(profile: FarmProfileEntity) = inTx {
+        val before = profileDao.get()
+        profileDao.upsert(profile.copy(id = 1L))
+        log("FarmProfile", 1L, "UPDATE", before, profile)
+    }
+
+    fun toLedger(data: AllData): LedgerData {
+        val repaidByLoan = data.loanPayments.groupBy { it.loanId }
+            .mapValues { (_, l) -> l.sumOf { it.amountMinor } }
+        return LedgerData(
+            openingCashMinor = data.profile.openingCashMinor,
+            transactions = data.transactions.map { t ->
+                TxSnap(
+                    type = runCatching { TxType.valueOf(t.txType) }.getOrDefault(TxType.OPERATING_EXPENSE),
+                    amountMinor = t.amountMinor,
+                    epochDay = t.epochDay,
+                    categoryName = t.categoryName,
+                    description = t.description
+                )
+            },
+            incomes = data.incomes.map { i ->
+                IncomeSnap(
+                    totalMinor = i.totalMinor,
+                    receivedMinor = i.amountReceivedMinor,
+                    epochDay = i.epochDay,
+                    categoryName = i.categoryName,
+                    categoryKey = i.categoryKey,
+                    product = i.product,
+                    customer = i.customer,
+                    cropCycleId = i.cropCycleId
+                )
+            },
+            movements = data.movements.map { m ->
+                MovementSnap(
+                    type = MovementType.fromName(m.type),
+                    quantity = m.quantity,
+                    epochDay = m.epochDay,
+                    totalMinor = m.totalMinor,
+                    groupId = m.groupId,
+                    animalId = m.animalId,
+                    species = m.species
+                )
+            },
+            animals = data.animals.map { a ->
+                com.farmledger.app.domain.AnimalSnap(
+                    id = a.id, groupId = a.groupId, species = a.species, status = a.status,
+                    currentValueMinor = a.currentValueMinor, purchasePriceMinor = a.purchasePriceMinor
+                )
+            },
+            groups = data.groups.map { g ->
+                com.farmledger.app.domain.GroupSnap(
+                    id = g.id, name = g.name, species = g.species,
+                    estimatedValuePerHeadMinor = g.estimatedValuePerHeadMinor
+                )
+            },
+            assets = data.assets.map { a ->
+                com.farmledger.app.domain.AssetSnap(
+                    id = a.id, name = a.name, category = a.category,
+                    purchaseCostMinor = a.purchaseCostMinor,
+                    currentValueMinor = a.currentValueMinor,
+                    active = a.status == "ACTIVE"
+                )
+            },
+            loans = data.loans.map { l ->
+                LoanSnap(
+                    id = l.id, lender = l.lender, principalMinor = l.principalMinor,
+                    repaidMinor = repaidByLoan[l.id] ?: 0L
+                )
+            }
+        )
+    }
+
+    // ------------------------------------------------------------- categories
+    suspend fun categories(kind: String): List<CategoryEntity> =
+        categoryDao.allActive().filter { it.kind == kind }
+
+    suspend fun addCategory(name: String, kind: String): Long = inTx {
+        val clean = name.trim()
+        require(clean.isNotBlank()) { "Category name is required" }
+        val id = categoryDao.insert(
+            CategoryEntity(name = clean, kind = kind, systemKey = "", isCustom = true, sortOrder = 100)
+        )
+        log("Category", id, "CREATE", null, clean)
+        id
+    }
+
+    suspend fun deactivateCategory(id: Long) = inTx {
+        val before = categoryDao.byId(id)
+        categoryDao.deactivate(id)
+        log("Category", id, "DELETE", before, null)
+    }
+
+    private suspend fun categoryById(id: Long): CategoryEntity? = categoryDao.byId(id)
+
+    // ------------------------------------------------- capital / withdrawals
+    suspend fun addStandaloneTx(
+        type: TxType, amountMinor: Long, epochDay: Long, description: String,
+        party: String = "", paymentMethod: String = "Cash", notes: String = ""
+    ): Long = inTx {
+        require(amountMinor > 0) { "Amount must be greater than zero" }
+        require(
+            type == TxType.CAPITAL_IN || type == TxType.OWNER_WITHDRAWAL ||
+                type == TxType.LOAN_RECEIVED || type == TxType.LOAN_REPAYMENT
+        ) { "Invalid transaction type" }
+        val id = txDao.insert(
+            FinancialTransactionEntity(
+                txType = type.name, amountMinor = amountMinor, epochDay = epochDay,
+                description = description, partyName = party, paymentMethod = paymentMethod, notes = notes
+            )
+        )
+        log("Transaction", id, "CREATE", null, "$type $amountMinor")
+        id
+    }
+
+    suspend fun updateStandaloneTx(id: Long, amountMinor: Long, epochDay: Long, description: String, party: String, paymentMethod: String, notes: String) = inTx {
+        val before = txDao.byId(id) ?: throw IllegalArgumentException("Record not found")
+        val updated = before.copy(
+            amountMinor = amountMinor, epochDay = epochDay, description = description,
+            partyName = party, paymentMethod = paymentMethod, notes = notes,
+            updatedAt = System.currentTimeMillis()
+        )
+        txDao.update(updated)
+        log("Transaction", id, "UPDATE", before, updated)
+    }
+
+    suspend fun deleteStandaloneTx(id: Long) = inTx {
+        val before = txDao.byId(id) ?: return@inTx
+        txDao.delete(id)
+        log("Transaction", id, "DELETE", before, null)
+    }
+
+    // ------------------------------------------------------------------ loans
+    suspend fun addLoan(lender: String, principalMinor: Long, epochDay: Long, dueDay: Long?, interestMinor: Long, notes: String): Long = inTx {
+        require(principalMinor > 0) { "Principal must be greater than zero" }
+        val txId = txDao.insert(
+            FinancialTransactionEntity(
+                txType = TxType.LOAN_RECEIVED.name, amountMinor = principalMinor, epochDay = epochDay,
+                description = "Loan received", partyName = lender, relatedType = "LOAN"
+            )
+        )
+        val loanId = loanDao.insert(
+            LoanEntity(
+                lender = lender.trim().ifBlank { "Lender" }, principalMinor = principalMinor,
+                epochDay = epochDay, dueEpochDay = dueDay, interestMinor = interestMinor,
+                notes = notes, txId = txId
+            )
+        )
+        txDao.update((txDao.byId(txId) ?: error("tx missing")).copy(relatedId = loanId))
+        log("Loan", loanId, "CREATE", null, lender)
+        loanId
+    }
+
+    suspend fun loanOutstanding(loanId: Long): Long {
+        val loan = loanDao.byId(loanId) ?: return 0L
+        val repaid = loanPaymentDao.byLoan(loanId).sumOf { it.amountMinor }
+        return (loan.principalMinor - repaid).coerceAtLeast(0L)
+    }
+
+    suspend fun addLoanPayment(loanId: Long, amountMinor: Long, epochDay: Long, method: String, notes: String) = inTx {
+        require(amountMinor > 0) { "Amount must be greater than zero" }
+        val outstanding = loanOutstanding(loanId)
+        require(amountMinor <= outstanding) { "Payment exceeds outstanding loan balance" }
+        val txId = txDao.insert(
+            FinancialTransactionEntity(
+                txType = TxType.LOAN_REPAYMENT.name, amountMinor = amountMinor, epochDay = epochDay,
+                description = "Loan repayment", paymentMethod = method, relatedType = "LOAN", relatedId = loanId, notes = notes
+            )
+        )
+        val pid = loanPaymentDao.insert(
+            LoanPaymentEntity(loanId = loanId, amountMinor = amountMinor, epochDay = epochDay, paymentMethod = method, txId = txId, notes = notes)
+        )
+        log("LoanPayment", pid, "CREATE", null, "$loanId $amountMinor")
+    }
+
+    suspend fun deleteLoanPayment(paymentId: Long) = inTx {
+        val all = loanPaymentDao.all()
+        val p = all.firstOrNull { it.id == paymentId } ?: return@inTx
+        if (p.txId != 0L) txDao.delete(p.txId)
+        loanPaymentDao.delete(paymentId)
+        log("LoanPayment", paymentId, "DELETE", p, null)
+    }
+
+    suspend fun deleteLoan(loanId: Long) = inTx {
+        val loan = loanDao.byId(loanId) ?: return@inTx
+        for (p in loanPaymentDao.byLoan(loanId)) {
+            if (p.txId != 0L) txDao.delete(p.txId)
+            loanPaymentDao.delete(p.id)
+        }
+        if (loan.txId != 0L) txDao.delete(loan.txId)
+        loanDao.delete(loanId)
+        log("Loan", loanId, "DELETE", loan, null)
+    }
+
+    // ------------------------------------------------------------- investments
+    suspend fun addInvestment(
+        name: String, categoryId: Long, categoryName: String, amountMinor: Long, epochDay: Long,
+        description: String, supplier: String, paymentMethod: String, receiptPath: String,
+        notes: String, createsAsset: Boolean, assetName: String, assetCategory: String
+    ): Long = inTx {
+        require(amountMinor > 0) { "Amount must be greater than zero" }
+        val cat = if (categoryId != 0L) categoryById(categoryId) else null
+        val txId = txDao.insert(
+            FinancialTransactionEntity(
+                txType = TxType.ADDITIONAL_INVESTMENT.name, amountMinor = amountMinor, epochDay = epochDay,
+                categoryId = categoryId, categoryName = cat?.name ?: categoryName,
+                description = if (description.isBlank()) name else description,
+                partyName = supplier, paymentMethod = paymentMethod, relatedType = "INVESTMENT",
+                receiptPath = receiptPath, notes = notes
+            )
+        )
+        var assetId = 0L
+        if (createsAsset) {
+            assetId = assetDao.insert(
+                FarmAssetEntity(
+                    name = assetName.trim().ifBlank { name }, category = assetCategory,
+                    purchaseEpochDay = epochDay, purchaseCostMinor = amountMinor,
+                    currentValueMinor = amountMinor, status = "ACTIVE", notes = notes, txId = txId
+                )
+            )
+        }
+        val invId = investmentDao.insert(
+            InvestmentEntity(
+                txId = txId, name = name.trim(), categoryId = categoryId,
+                categoryName = cat?.name ?: categoryName, amountMinor = amountMinor, epochDay = epochDay,
+                description = description, supplier = supplier, paymentMethod = paymentMethod,
+                receiptPath = receiptPath, notes = notes, createsAsset = createsAsset, assetId = assetId
+            )
+        )
+        txDao.update((txDao.byId(txId) ?: error("tx missing")).copy(relatedId = invId))
+        if (assetId != 0L) assetDao.update((assetDao.byId(assetId) ?: error("asset missing")).copy(investmentId = invId))
+        log("Investment", invId, "CREATE", null, name)
+        invId
+    }
+
+    suspend fun updateInvestment(item: InvestmentEntity) = inTx {
+        val before = investmentDao.byId(item.id) ?: throw IllegalArgumentException("Investment not found")
+        require(item.amountMinor > 0) { "Amount must be greater than zero" }
+        val cat = if (item.categoryId != 0L) categoryById(item.categoryId) else null
+        val updated = item.copy(categoryName = cat?.name ?: item.categoryName)
+        investmentDao.update(updated)
+        txDao.byId(before.txId)?.let { tx ->
+            txDao.update(
+                tx.copy(
+                    amountMinor = updated.amountMinor, epochDay = updated.epochDay,
+                    categoryId = updated.categoryId, categoryName = updated.categoryName,
+                    description = updated.description.ifBlank { updated.name },
+                    partyName = updated.supplier, paymentMethod = updated.paymentMethod,
+                    receiptPath = updated.receiptPath, notes = updated.notes,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+        }
+        if (updated.assetId != 0L) {
+            assetDao.byId(updated.assetId)?.let { a ->
+                assetDao.update(
+                    a.copy(
+                        purchaseCostMinor = updated.amountMinor,
+                        currentValueMinor = if (a.currentValueMinor == before.amountMinor) updated.amountMinor else a.currentValueMinor,
+                        purchaseEpochDay = updated.epochDay
+                    )
+                )
+            }
+        }
+        log("Investment", item.id, "UPDATE", before, updated)
+    }
+
+    suspend fun deleteInvestment(id: Long) = inTx {
+        val item = investmentDao.byId(id) ?: return@inTx
+        if (item.assetId != 0L) assetDao.delete(item.assetId)
+        if (item.txId != 0L) txDao.delete(item.txId)
+        investmentDao.delete(id)
+        log("Investment", id, "DELETE", item, null)
+    }
+
+    suspend fun updateAsset(asset: FarmAssetEntity) = inTx {
+        val before = assetDao.byId(asset.id) ?: throw IllegalArgumentException("Asset not found")
+        assetDao.update(asset)
+        log("FarmAsset", asset.id, "UPDATE", before, asset)
+    }
+
+    // ---------------------------------------------------------------- expenses
+    suspend fun addExpense(
+        categoryId: Long, amountMinor: Long, epochDay: Long, description: String,
+        paymentMethod: String, supplier: String, livestockGroupId: Long, cropCycleId: Long,
+        receiptPath: String, notes: String
+    ): Long = inTx {
+        require(amountMinor > 0) { "Amount must be greater than zero" }
+        val cat = categoryById(categoryId)
+        val txId = txDao.insert(
+            FinancialTransactionEntity(
+                txType = TxType.OPERATING_EXPENSE.name, amountMinor = amountMinor, epochDay = epochDay,
+                categoryId = categoryId, categoryName = cat?.name ?: "",
+                description = description, partyName = supplier, paymentMethod = paymentMethod,
+                relatedType = "EXPENSE", receiptPath = receiptPath, notes = notes
+            )
+        )
+        val expId = expenseDao.insert(
+            ExpenseEntity(
+                txId = txId, categoryId = categoryId, categoryName = cat?.name ?: "",
+                amountMinor = amountMinor, epochDay = epochDay, description = description,
+                paymentMethod = paymentMethod, supplier = supplier,
+                livestockGroupId = livestockGroupId, cropCycleId = cropCycleId,
+                receiptPath = receiptPath, notes = notes
+            )
+        )
+        txDao.update((txDao.byId(txId) ?: error("tx missing")).copy(relatedId = expId))
+        log("Expense", expId, "CREATE", null, description)
+        expId
+    }
+
+    suspend fun updateExpense(item: ExpenseEntity) = inTx {
+        val before = expenseDao.byId(item.id) ?: throw IllegalArgumentException("Expense not found")
+        val cat = categoryById(item.categoryId)
+        val updated = item.copy(categoryName = cat?.name ?: item.categoryName)
+        expenseDao.update(updated)
+        txDao.byId(before.txId)?.let { tx ->
+            txDao.update(
+                tx.copy(
+                    amountMinor = updated.amountMinor, epochDay = updated.epochDay,
+                    categoryId = updated.categoryId, categoryName = updated.categoryName,
+                    description = updated.description, partyName = updated.supplier,
+                    paymentMethod = updated.paymentMethod, receiptPath = updated.receiptPath,
+                    notes = updated.notes, updatedAt = System.currentTimeMillis()
+                )
+            )
+        }
+        log("Expense", item.id, "UPDATE", before, updated)
+    }
+
+    suspend fun deleteExpense(id: Long) = inTx {
+        val item = expenseDao.byId(id) ?: return@inTx
+        if (item.txId != 0L) txDao.delete(item.txId)
+        expenseDao.delete(id)
+        log("Expense", id, "DELETE", item, null)
+    }
+
+    // ------------------------------------------------------------------ income
+    suspend fun addIncome(
+        categoryId: Long, product: String, quantity: Double, unit: String, unitPriceMinor: Long,
+        totalMinor: Long, amountReceivedMinor: Long, epochDay: Long, customer: String,
+        paymentMethod: String, receiptPath: String, notes: String, cropCycleId: Long = 0L,
+        livestockGroupId: Long = 0L
+    ): Long = inTx {
+        require(totalMinor > 0) { "Total amount must be greater than zero" }
+        require(amountReceivedMinor in 0..totalMinor) { "Amount received cannot exceed total" }
+        val cat = categoryById(categoryId)
+        val txId = txDao.insert(
+            FinancialTransactionEntity(
+                txType = TxType.INCOME_CASH.name, amountMinor = amountReceivedMinor, epochDay = epochDay,
+                categoryId = categoryId, categoryName = cat?.name ?: "",
+                description = product, partyName = customer, paymentMethod = paymentMethod,
+                relatedType = "INCOME", receiptPath = receiptPath, notes = notes
+            )
+        )
+        val incId = incomeDao.insert(
+            IncomeEntity(
+                txId = txId, categoryId = categoryId, categoryName = cat?.name ?: "",
+                categoryKey = cat?.systemKey ?: "", product = product, quantity = quantity, unit = unit,
+                unitPriceMinor = unitPriceMinor, totalMinor = totalMinor,
+                amountReceivedMinor = amountReceivedMinor, epochDay = epochDay, customer = customer,
+                paymentMethod = paymentMethod, receiptPath = receiptPath, notes = notes,
+                cropCycleId = cropCycleId, livestockGroupId = livestockGroupId
+            )
+        )
+        txDao.update((txDao.byId(txId) ?: error("tx missing")).copy(relatedId = incId))
+        log("Income", incId, "CREATE", null, product)
+        incId
+    }
+
+    suspend fun updateIncome(item: IncomeEntity) = inTx {
+        val before = incomeDao.byId(item.id) ?: throw IllegalArgumentException("Income not found")
+        require(item.totalMinor > 0) { "Total must be greater than zero" }
+        require(item.amountReceivedMinor in 0..item.totalMinor) { "Amount received cannot exceed total" }
+        val cat = categoryById(item.categoryId)
+        val updated = item.copy(
+            categoryName = cat?.name ?: item.categoryName,
+            categoryKey = cat?.systemKey ?: item.categoryKey
+        )
+        incomeDao.update(updated)
+        // Keep the original cash transaction in step with amount received so far,
+        // ignoring later customer payments (they have their own transactions).
+        val laterPayments = paymentDao.byIncome(item.id).sumOf { it.amountMinor }
+        val originalReceived = (updated.amountReceivedMinor - laterPayments).coerceAtLeast(0L)
+        txDao.byId(before.txId)?.let { tx ->
+            txDao.update(
+                tx.copy(
+                    amountMinor = originalReceived, epochDay = updated.epochDay,
+                    categoryId = updated.categoryId, categoryName = updated.categoryName,
+                    description = updated.product, partyName = updated.customer,
+                    paymentMethod = updated.paymentMethod, receiptPath = updated.receiptPath,
+                    notes = updated.notes, updatedAt = System.currentTimeMillis()
+                )
+            )
+        }
+        log("Income", item.id, "UPDATE", before, updated)
+    }
+
+    suspend fun deleteIncome(id: Long) = inTx {
+        val item = incomeDao.byId(id) ?: return@inTx
+        deleteIncomeInternal(item)
+        log("Income", id, "DELETE", item, null)
+    }
+
+    /** Deletes income + its payment transactions + (if a livestock sale) its movement. */
+    private suspend fun deleteIncomeInternal(item: IncomeEntity) {
+        for (p in paymentDao.byIncome(item.id)) {
+            if (p.txId != 0L) txDao.delete(p.txId)
+            // payment_record rows are removed via delete query below (no DAO delete-all,
+            // so remove by recreating: handled by raw loop in deletePaymentRows)
+        }
+        deletePaymentRows(item.id)
+        if (item.livestockMovementId != 0L) {
+            val mv = movementDao.byId(item.livestockMovementId)
+            if (mv != null) {
+                if (mv.animalId != 0L) {
+                    animalDao.byId(mv.animalId)?.let { a ->
+                        if (a.status == "SOLD") animalDao.update(a.copy(status = "ACTIVE"))
+                    }
+                }
+                movementDao.delete(mv.id)
+            }
+        }
+        if (item.txId != 0L) txDao.delete(item.txId)
+        incomeDao.delete(item.id)
+    }
+
+    private suspend fun deletePaymentRows(incomeId: Long) {
+        val rows = paymentDao.byIncome(incomeId)
+        for (r in rows) paymentDao.delete(r.id)
+    }
+
+    suspend fun addCustomerPayment(incomeId: Long, amountMinor: Long, epochDay: Long, method: String, notes: String) = inTx {
+        val income = incomeDao.byId(incomeId) ?: throw IllegalArgumentException("Income not found")
+        require(amountMinor > 0) { "Amount must be greater than zero" }
+        require(amountMinor <= income.outstandingMinor) { "Payment exceeds outstanding amount" }
+        val txId = txDao.insert(
+            FinancialTransactionEntity(
+                txType = TxType.INCOME_CASH.name, amountMinor = amountMinor, epochDay = epochDay,
+                description = "Customer payment for ${income.product}", partyName = income.customer,
+                paymentMethod = method, relatedType = "INCOME_PAYMENT", relatedId = incomeId, notes = notes
+            )
+        )
+        val pid = paymentDao.insert(
+            PaymentRecordEntity(incomeId = incomeId, amountMinor = amountMinor, epochDay = epochDay, paymentMethod = method, txId = txId, notes = notes)
+        )
+        incomeDao.update(income.copy(amountReceivedMinor = income.amountReceivedMinor + amountMinor))
+        log("Payment", pid, "CREATE", null, "$incomeId $amountMinor")
+    }
+
+    // --------------------------------------------------------------- livestock
+    suspend fun currentCount(groupId: Long = 0L): Int {
+        val movements = movementDao.all()
+        val snaps = movements.map { m ->
+            MovementSnap(MovementType.fromName(m.type), m.quantity, m.epochDay, m.totalMinor, m.groupId, m.animalId, m.species)
+        }
+        return if (groupId == 0L) LivestockCounter.signedSum(snaps) else LivestockCounter.countForGroup(snaps, groupId)
+    }
+
+    suspend fun createGroup(
+        name: String, species: String, breed: String, location: String,
+        openingQty: Int, purchaseTotalMinor: Long, purchaseDay: Long, supplier: String,
+        estimatedPerHeadMinor: Long, notes: String
+    ): Long = inTx {
+        require(openingQty >= 0) { "Quantity cannot be negative" }
+        val gid = groupDao.insert(
+            LivestockGroupEntity(
+                name = name.trim(), species = species, breed = breed, location = location,
+                estimatedValuePerHeadMinor = if (estimatedPerHeadMinor > 0) estimatedPerHeadMinor
+                else if (openingQty > 0) purchaseTotalMinor / openingQty else 0L,
+                notes = notes
+            )
+        )
+        if (openingQty > 0) {
+            val unitPrice = if (openingQty > 0) purchaseTotalMinor / openingQty else 0L
+            val txId = if (purchaseTotalMinor > 0) txDao.insert(
+                FinancialTransactionEntity(
+                    txType = TxType.LIVESTOCK_PURCHASE.name, amountMinor = purchaseTotalMinor,
+                    epochDay = purchaseDay, description = "Livestock purchase: $name ($openingQty $species)",
+                    partyName = supplier, relatedType = "LIVESTOCK_GROUP", relatedId = gid
+                )
+            ) else 0L
+            movementDao.insert(
+                LivestockMovementEntity(
+                    groupId = gid, type = MovementType.PURCHASE.name, quantity = openingQty,
+                    epochDay = purchaseDay, unitPriceMinor = unitPrice, totalMinor = purchaseTotalMinor,
+                    species = species, partyName = supplier, txId = txId
+                )
+            )
+        }
+        log("LivestockGroup", gid, "CREATE", null, name)
+        gid
+    }
+
+    suspend fun updateGroup(group: LivestockGroupEntity) = inTx {
+        val before = groupDao.byId(group.id) ?: throw IllegalArgumentException("Group not found")
+        groupDao.update(group)
+        log("LivestockGroup", group.id, "UPDATE", before, group)
+    }
+
+    suspend fun addAnimal(animal: LivestockAnimalEntity): Long = inTx {
+        require(animal.purchasePriceMinor >= 0) { "Price cannot be negative" }
+        val id = animalDao.insert(animal)
+        val species = animal.species
+        val txId = if (animal.purchasePriceMinor > 0) txDao.insert(
+            FinancialTransactionEntity(
+                txType = TxType.LIVESTOCK_PURCHASE.name, amountMinor = animal.purchasePriceMinor,
+                epochDay = animal.purchaseEpochDay,
+                description = "Livestock purchase: ${animal.tag.ifBlank { species }} ($species)",
+                relatedType = "ANIMAL", relatedId = id
+            )
+        ) else 0L
+        movementDao.insert(
+            LivestockMovementEntity(
+                animalId = id, groupId = animal.groupId, type = MovementType.PURCHASE.name, quantity = 1,
+                epochDay = animal.purchaseEpochDay, unitPriceMinor = animal.purchasePriceMinor,
+                totalMinor = animal.purchasePriceMinor, species = species, txId = txId
+            )
+        )
+        log("LivestockAnimal", id, "CREATE", null, animal.tag.ifBlank { species })
+        id
+    }
+
+    suspend fun updateAnimal(animal: LivestockAnimalEntity) = inTx {
+        val before = animalDao.byId(animal.id) ?: throw IllegalArgumentException("Animal not found")
+        animalDao.update(animal)
+        log("LivestockAnimal", animal.id, "UPDATE", before, animal)
+    }
+
+    /** Updates an animal and keeps its original PURCHASE movement + ledger tx in step. */
+    suspend fun updateAnimalFinancial(animal: LivestockAnimalEntity) = inTx {
+        val before = animalDao.byId(animal.id) ?: throw IllegalArgumentException("Animal not found")
+        animalDao.update(animal)
+        val purchase = movementDao.all().firstOrNull { it.animalId == animal.id && it.type == MovementType.PURCHASE.name }
+        if (purchase != null) {
+            movementDao.update(
+                purchase.copy(
+                    totalMinor = animal.purchasePriceMinor,
+                    unitPriceMinor = animal.purchasePriceMinor,
+                    epochDay = animal.purchaseEpochDay,
+                    groupId = animal.groupId,
+                    species = animal.species
+                )
+            )
+            if (purchase.txId != 0L) {
+                txDao.byId(purchase.txId)?.let { tx ->
+                    txDao.update(
+                        tx.copy(
+                            amountMinor = animal.purchasePriceMinor,
+                            epochDay = animal.purchaseEpochDay,
+                            updatedAt = System.currentTimeMillis()
+                        )
+                    )
+                }
+            }
+        }
+        log("LivestockAnimal", animal.id, "UPDATE", before, animal)
+    }
+
+    /**
+     * Records a non-sale movement. SALES must go through sellLivestock so the
+     * income record is always created together with the herd decrease.
+     */
+    suspend fun recordMovement(
+        groupId: Long, animalId: Long, type: MovementType, quantity: Int, epochDay: Long,
+        unitPriceMinor: Long, party: String, notes: String
+    ): Long = inTx {
+        require(quantity > 0) { "Quantity must be greater than zero" }
+        require(type != MovementType.SALE) { "Use the livestock sale flow to record sales" }
+        require(type != MovementType.TRANSFER_IN && type != MovementType.TRANSFER_OUT) { "Use transfer to move animals between groups" }
+        val species = when {
+            animalId != 0L -> animalDao.byId(animalId)?.species ?: ""
+            groupId != 0L -> groupDao.byId(groupId)?.species ?: ""
+            else -> ""
+        }
+        if (MovementType.isRemoval(type)) {
+            val avail = currentCountFor(groupId, animalId)
+            require(quantity <= avail) { "Not enough animals: only $avail available" }
+        }
+        var txId = 0L
+        val total = unitPriceMinor * quantity
+        if (type == MovementType.PURCHASE && total > 0) {
+            txId = txDao.insert(
+                FinancialTransactionEntity(
+                    txType = TxType.LIVESTOCK_PURCHASE.name, amountMinor = total, epochDay = epochDay,
+                    description = "Livestock purchase (${type.name})", partyName = party,
+                    relatedType = "MOVEMENT"
+                )
+            )
+        }
+        val mid = movementDao.insert(
+            LivestockMovementEntity(
+                animalId = animalId, groupId = groupId, type = type.name, quantity = quantity,
+                epochDay = epochDay, unitPriceMinor = unitPriceMinor, totalMinor = total,
+                species = species, partyName = party, txId = txId, notes = notes
+            )
+        )
+        if (txId != 0L) txDao.update((txDao.byId(txId) ?: error("tx missing")).copy(relatedId = mid))
+        if (animalId != 0L) {
+            animalDao.byId(animalId)?.let { a ->
+                val newStatus = when (type) {
+                    MovementType.DEATH -> "DEAD"
+                    MovementType.GIVEN_AWAY -> "GIVEN_AWAY"
+                    MovementType.PURCHASE, MovementType.BIRTH, MovementType.RECEIVED -> "ACTIVE"
+                    else -> a.status
+                }
+                if (newStatus != a.status) animalDao.update(a.copy(status = newStatus))
+            }
+        }
+        log("LivestockMovement", mid, "CREATE", null, "${type.name} x$quantity")
+        mid
+    }
+
+    private suspend fun currentCountFor(groupId: Long, animalId: Long): Int {
+        if (animalId != 0L) {
+            val a = animalDao.byId(animalId) ?: return 0
+            return if (a.status == "ACTIVE") 1 else 0
+        }
+        val snaps = movementDao.all().map { m ->
+            MovementSnap(MovementType.fromName(m.type), m.quantity, m.epochDay, m.totalMinor, m.groupId, m.animalId, m.species)
+        }
+        return if (groupId == 0L) LivestockCounter.signedSum(snaps) else LivestockCounter.countForGroup(snaps, groupId)
+    }
+
+    suspend fun recordTransfer(fromGroupId: Long, toGroupId: Long, animalId: Long, quantity: Int, epochDay: Long, notes: String) = inTx {
+        require(quantity > 0) { "Quantity must be greater than zero" }
+        require(fromGroupId != toGroupId || animalId != 0L) { "Choose a different destination group" }
+        if (animalId == 0L) {
+            val avail = currentCountFor(fromGroupId, 0L)
+            require(quantity <= avail) { "Not enough animals in source group: $avail available" }
+        }
+        val species = when {
+            animalId != 0L -> animalDao.byId(animalId)?.species ?: ""
+            fromGroupId != 0L -> groupDao.byId(fromGroupId)?.species ?: ""
+            else -> ""
+        }
+        val outId = movementDao.insert(
+            LivestockMovementEntity(
+                animalId = animalId, groupId = fromGroupId, type = MovementType.TRANSFER_OUT.name,
+                quantity = quantity, epochDay = epochDay, species = species,
+                fromGroupId = fromGroupId, toGroupId = toGroupId, notes = notes
+            )
+        )
+        movementDao.insert(
+            LivestockMovementEntity(
+                animalId = animalId, groupId = toGroupId, type = MovementType.TRANSFER_IN.name,
+                quantity = quantity, epochDay = epochDay, species = species,
+                fromGroupId = fromGroupId, toGroupId = toGroupId, notes = notes
+            )
+        )
+        if (animalId != 0L) {
+            animalDao.byId(animalId)?.let { a -> animalDao.update(a.copy(groupId = toGroupId)) }
+        }
+        log("LivestockMovement", outId, "TRANSFER", null, "$fromGroupId->$toGroupId x$quantity")
+    }
+
+    suspend fun sellLivestock(
+        groupId: Long, animalId: Long, quantity: Int, epochDay: Long,
+        unitPriceMinor: Long, totalMinor: Long, amountReceivedMinor: Long,
+        customer: String, paymentMethod: String, notes: String, productLabel: String
+    ): Long = inTx {
+        require(quantity > 0) { "Quantity must be greater than zero" }
+        require(totalMinor > 0) { "Sale total must be greater than zero" }
+        require(amountReceivedMinor in 0..totalMinor) { "Amount received cannot exceed total" }
+        val avail = currentCountFor(groupId, animalId)
+        require(quantity <= avail) { "Not enough animals to sell: only $avail available" }
+        val species = when {
+            animalId != 0L -> animalDao.byId(animalId)?.species ?: ""
+            groupId != 0L -> groupDao.byId(groupId)?.species ?: ""
+            else -> ""
+        }
+        val catName = "Livestock sales"
+        val catId = categoryDao.allActive().firstOrNull { it.systemKey == "livestock_sales" }?.id ?: 0L
+        val txId = txDao.insert(
+            FinancialTransactionEntity(
+                txType = TxType.INCOME_CASH.name, amountMinor = amountReceivedMinor, epochDay = epochDay,
+                categoryId = catId, categoryName = catName,
+                description = productLabel.ifBlank { "Livestock sale" },
+                partyName = customer, paymentMethod = paymentMethod, relatedType = "INCOME"
+            )
+        )
+        val movementId = movementDao.insert(
+            LivestockMovementEntity(
+                animalId = animalId, groupId = groupId, type = MovementType.SALE.name, quantity = quantity,
+                epochDay = epochDay, unitPriceMinor = unitPriceMinor, totalMinor = totalMinor,
+                species = species, partyName = customer, txId = txId, notes = notes
+            )
+        )
+        val incomeId = incomeDao.insert(
+            IncomeEntity(
+                txId = txId, categoryId = catId, categoryName = catName, categoryKey = "livestock_sales",
+                product = productLabel.ifBlank { "$species sale" }, quantity = quantity.toDouble(), unit = "animals",
+                unitPriceMinor = unitPriceMinor, totalMinor = totalMinor,
+                amountReceivedMinor = amountReceivedMinor, epochDay = epochDay, customer = customer,
+                paymentMethod = paymentMethod, notes = notes,
+                livestockMovementId = movementId, livestockGroupId = groupId, livestockAnimalId = animalId
+            )
+        )
+        txDao.update((txDao.byId(txId) ?: error("tx missing")).copy(relatedId = incomeId))
+        movementDao.update((movementDao.byId(movementId) ?: error("movement missing")).copy(incomeId = incomeId))
+        if (animalId != 0L) {
+            animalDao.byId(animalId)?.let { a -> animalDao.update(a.copy(status = "SOLD")) }
+        }
+        log("LivestockMovement", movementId, "SALE", null, "$species x$quantity $totalMinor")
+        incomeId
+    }
+
+    suspend fun deleteMovement(id: Long) = inTx {
+        val mv = movementDao.byId(id) ?: return@inTx
+        val type = MovementType.fromName(mv.type)
+        // Guard: deleting an addition must not drive any group/total negative.
+        if (MovementType.isAddition(type)) {
+            val remaining = movementDao.all().filter { it.id != id }.map { m ->
+                MovementSnap(MovementType.fromName(m.type), m.quantity, m.epochDay, m.totalMinor, m.groupId, m.animalId, m.species)
+            }
+            val byGroup = LivestockCounter.countByGroup(remaining)
+            require(byGroup.values.all { it >= 0 }) { "Cannot delete this purchase: later sales/movements depend on it. Delete those first." }
+            require(LivestockCounter.signedSum(remaining) >= 0) { "Cannot delete this purchase: later sales/movements depend on it." }
+        }
+        when (type) {
+            MovementType.SALE -> {
+                val income = incomeDao.all().firstOrNull { it.id == mv.incomeId }
+                if (income != null) deleteIncomeInternal(income) else {
+                    if (mv.txId != 0L) txDao.delete(mv.txId)
+                    movementDao.delete(id)
+                }
+            }
+            MovementType.PURCHASE -> {
+                if (mv.txId != 0L) txDao.delete(mv.txId)
+                movementDao.delete(id)
+                if (mv.animalId != 0L) animalDao.delete(mv.animalId)
+            }
+            MovementType.TRANSFER_OUT, MovementType.TRANSFER_IN -> {
+                // Delete the matching opposite leg too so counts stay balanced.
+                val opposite = movementDao.all().firstOrNull {
+                    it.id != id && it.animalId == mv.animalId &&
+                        it.epochDay == mv.epochDay && it.quantity == mv.quantity &&
+                        ((type == MovementType.TRANSFER_OUT && it.type == MovementType.TRANSFER_IN.name) ||
+                            (type == MovementType.TRANSFER_IN && it.type == MovementType.TRANSFER_OUT.name))
+                }
+                if (opposite != null) movementDao.delete(opposite.id)
+                movementDao.delete(id)
+            }
+            else -> {
+                if (mv.animalId != 0L && (type == MovementType.DEATH || type == MovementType.GIVEN_AWAY)) {
+                    animalDao.byId(mv.animalId)?.let { a ->
+                        if (a.status == "DEAD" || a.status == "GIVEN_AWAY") animalDao.update(a.copy(status = "ACTIVE"))
+                    }
+                }
+                if (mv.txId != 0L) txDao.delete(mv.txId)
+                movementDao.delete(id)
+            }
+        }
+        log("LivestockMovement", id, "DELETE", mv, null)
+    }
+
+    // ---------------------------------------------------------- health & feed
+    private fun healthCategoryKey(type: String): String = when (type) {
+        "MEDICINE" -> "medicine"
+        else -> "veterinary"
+    }
+
+    suspend fun addHealth(record: HealthRecordEntity, createExpense: Boolean): Long = inTx {
+        var txId = 0L
+        var expenseId = 0L
+        if (createExpense && record.costMinor > 0) {
+            val key = healthCategoryKey(record.type)
+            val cat = categoryDao.allActive().firstOrNull { it.systemKey == key }
+            txId = txDao.insert(
+                FinancialTransactionEntity(
+                    txType = TxType.OPERATING_EXPENSE.name, amountMinor = record.costMinor,
+                    epochDay = record.epochDay, categoryId = cat?.id ?: 0L,
+                    categoryName = cat?.name ?: "Veterinary services",
+                    description = record.description.ifBlank { record.type },
+                    partyName = record.vetName, relatedType = "EXPENSE"
+                )
+            )
+            val expenseGroupId = if (record.groupId != 0L) record.groupId
+                else if (record.animalId != 0L) animalDao.byId(record.animalId)?.groupId ?: 0L else 0L
+            expenseId = expenseDao.insert(
+                ExpenseEntity(
+                    txId = txId, categoryId = cat?.id ?: 0L, categoryName = cat?.name ?: "Veterinary services",
+                    amountMinor = record.costMinor, epochDay = record.epochDay,
+                    description = record.description.ifBlank { record.type },
+                    supplier = record.vetName, livestockGroupId = expenseGroupId
+                )
+            )
+            txDao.update((txDao.byId(txId) ?: error("tx missing")).copy(relatedId = expenseId))
+        }
+        val id = healthDao.insert(record.copy(txId = txId))
+        log("HealthRecord", id, "CREATE", null, record.type)
+        id
+    }
+
+    suspend fun deleteHealth(id: Long) = inTx {
+        val rec = healthDao.all().firstOrNull { it.id == id } ?: return@inTx
+        if (rec.txId != 0L) {
+            val exp = expenseDao.all().firstOrNull { it.txId == rec.txId }
+            if (exp != null) expenseDao.delete(exp.id)
+            txDao.delete(rec.txId)
+        }
+        healthDao.delete(id)
+        log("HealthRecord", id, "DELETE", rec, null)
+    }
+
+    suspend fun addFeed(record: FeedRecordEntity): Long = inTx {
+        require(record.costMinor > 0) { "Feed cost must be greater than zero" }
+        val cat = categoryDao.allActive().firstOrNull { it.systemKey == "livestock_feed" }
+        val txId = txDao.insert(
+            FinancialTransactionEntity(
+                txType = TxType.OPERATING_EXPENSE.name, amountMinor = record.costMinor,
+                epochDay = record.epochDay, categoryId = cat?.id ?: 0L,
+                categoryName = cat?.name ?: "Livestock feed",
+                description = "Feed: ${record.feedType}", relatedType = "EXPENSE"
+            )
+        )
+        val expId = expenseDao.insert(
+            ExpenseEntity(
+                txId = txId, categoryId = cat?.id ?: 0L, categoryName = cat?.name ?: "Livestock feed",
+                amountMinor = record.costMinor, epochDay = record.epochDay,
+                description = "Feed: ${record.feedType}", livestockGroupId = record.groupId, notes = record.notes
+            )
+        )
+        txDao.update((txDao.byId(txId) ?: error("tx missing")).copy(relatedId = expId))
+        val id = feedDao.insert(record.copy(txId = txId))
+        log("FeedRecord", id, "CREATE", null, record.feedType)
+        id
+    }
+
+    suspend fun deleteFeed(id: Long) = inTx {
+        val rec = feedDao.all().firstOrNull { it.id == id } ?: return@inTx
+        if (rec.txId != 0L) {
+            val exp = expenseDao.all().firstOrNull { it.txId == rec.txId }
+            if (exp != null) expenseDao.delete(exp.id)
+            txDao.delete(rec.txId)
+        }
+        feedDao.delete(id)
+        log("FeedRecord", id, "DELETE", rec, null)
+    }
+
+    // ------------------------------------------------------------------- crops
+    suspend fun addField(field: FieldEntity): Long = inTx {
+        val id = fieldDao.insert(field)
+        log("Field", id, "CREATE", null, field.name)
+        id
+    }
+
+    suspend fun updateField(field: FieldEntity) = inTx {
+        val before = fieldDao.byId(field.id)
+        fieldDao.update(field)
+        log("Field", field.id, "UPDATE", before, field)
+    }
+
+    suspend fun deleteField(id: Long) = inTx {
+        val before = fieldDao.byId(id)
+        fieldDao.delete(id)
+        log("Field", id, "DELETE", before, null)
+    }
+
+    suspend fun addCropCycle(cycle: CropCycleEntity): Long = inTx {
+        val id = cycleDao.insert(cycle)
+        log("CropCycle", id, "CREATE", null, cycle.cropName)
+        id
+    }
+
+    suspend fun updateCropCycle(cycle: CropCycleEntity) = inTx {
+        val before = cycleDao.byId(cycle.id)
+        cycleDao.update(cycle)
+        log("CropCycle", cycle.id, "UPDATE", before, cycle)
+    }
+
+    suspend fun deleteCropCycle(id: Long) = inTx {
+        val before = cycleDao.byId(id)
+        cycleDao.delete(id)
+        log("CropCycle", id, "DELETE", before, null)
+    }
+
+    suspend fun addHarvest(harvest: HarvestEntity): Long = inTx {
+        val id = harvestDao.insert(harvest)
+        cycleDao.byId(harvest.cycleId)?.let { c ->
+            if (c.status == "GROWING") cycleDao.update(c.copy(status = "HARVESTED", harvestEpochDay = harvest.epochDay))
+        }
+        log("Harvest", id, "CREATE", null, "${harvest.quantity} ${harvest.unit}")
+        id
+    }
+
+    suspend fun deleteHarvest(id: Long) = inTx {
+        harvestDao.delete(id)
+        log("Harvest", id, "DELETE", null, null)
+    }
+
+    // ------------------------------------------------------- customers/suppliers
+    suspend fun rememberCustomer(name: String) {
+        val clean = name.trim()
+        if (clean.isBlank()) return
+        if (customerDao.all().none { it.name.equals(clean, ignoreCase = true) }) {
+            customerDao.insert(CustomerEntity(name = clean))
+        }
+    }
+
+    suspend fun rememberSupplier(name: String) {
+        val clean = name.trim()
+        if (clean.isBlank()) return
+        if (supplierDao.all().none { it.name.equals(clean, ignoreCase = true) }) {
+            supplierDao.insert(SupplierEntity(name = clean))
+        }
+    }
+
+    // ------------------------------------------------------------ backup/restore
+    /**
+     * Backup = the complete SQLite database file, Base64-wrapped in a small
+     * JSON envelope. Restoring replaces the database file and restarts the
+     * app so Room re-opens the restored data. Checkpoint WAL first so the
+     * file copy is complete and consistent.
+     */
+    suspend fun exportBackupJson(): String {
+        checkpoint()
+        val dbFile = context.getDatabasePath("farmledger.db")
+        require(dbFile.exists()) { "Database file not found" }
+        val bytes = dbFile.readBytes()
+        val obj = JSONObject()
+        obj.put("app", "FarmLedger")
+        obj.put("backupVersion", 1)
+        obj.put("createdAt", System.currentTimeMillis())
+        obj.put("dbBase64", Base64.encodeToString(bytes, Base64.NO_WRAP))
+        return obj.toString()
+    }
+
+    private fun checkpoint() {
+        try {
+            db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(FULL)").use { it.moveToFirst() }
+        } catch (e: Exception) {
+            // Journal mode may not be WAL; file copy is still valid.
+        }
+    }
+
+    /** Returns true when the payload was a FarmLedger backup envelope. */
+    fun decodeBackupBytes(payload: String): ByteArray {
+        val trimmed = payload.trim()
+        return if (trimmed.startsWith("{")) {
+            val obj = JSONObject(trimmed)
+            require(obj.optString("app") == "FarmLedger") { "This is not a FarmLedger backup file" }
+            val b64 = obj.optString("dbBase64")
+            require(b64.isNotBlank()) { "Backup file is empty or damaged" }
+            Base64.decode(b64, Base64.NO_WRAP)
+        } else {
+            throw IllegalArgumentException("This does not look like a FarmLedger backup file")
+        }
+    }
+
+    fun writeRestoredDatabase(bytes: ByteArray, fileNameHint: String = "") {
+        require(bytes.isNotEmpty()) { "Backup file is empty" }
+        val header = String(bytes.copyOf(minOf(16, bytes.size)), Charsets.US_ASCII)
+        require(header.startsWith("SQLite format 3")) { "Selected file is not a valid FarmLedger backup" }
+        val dbFile = context.getDatabasePath("farmledger.db")
+        dbFile.parentFile?.mkdirs()
+        // Remove sidecar files so Room does not replay an old WAL over the restore.
+        File(dbFile.path + "-wal").delete()
+        File(dbFile.path + "-shm").delete()
+        File(dbFile.path + "-journal").delete()
+        dbFile.writeBytes(bytes)
+    }
+
+    suspend fun closeDatabaseForRestore() {
+        try {
+            checkpoint()
+            db.close()
+        } catch (e: Exception) {
+            // Already closed.
+        }
+        FarmDatabase.resetInstance()
+    }
+
+    /** Factory for tests: in-memory repository is constructed via the primary constructor. */
+    companion object {
+        fun inMemory(context: Context, database: FarmDatabase): FarmRepository =
+            FarmRepository(context, database)
+    }
+}

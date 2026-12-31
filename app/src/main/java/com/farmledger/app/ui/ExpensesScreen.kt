@@ -1,0 +1,231 @@
+package com.farmledger.app.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.farmledger.app.data.ExpenseEntity
+import com.farmledger.app.data.FarmRepository
+import com.farmledger.app.domain.Dates
+import com.farmledger.app.domain.Money
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Composable
+fun ExpensesScreen(
+    repo: FarmRepository,
+    strings: UiStrings,
+    refreshKey: Int,
+    onChanged: () -> Unit,
+    openFormRequest: Boolean,
+    onFormConsumed: () -> Unit
+) {
+    val data = rememberAllData(repo, refreshKey)
+    val scope = rememberCoroutineScope()
+    var showForm by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<ExpenseEntity?>(null) }
+    var deleteTarget by remember { mutableStateOf<ExpenseEntity?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var search by remember { mutableStateOf("") }
+    var preset by remember { mutableStateOf("all") }
+    var customFrom by remember { mutableStateOf(Dates.format(Dates.todayEpochDay() - 30)) }
+    var customTo by rememberDateText()
+
+    LaunchedEffect(openFormRequest) {
+        if (openFormRequest) { editing = null; showForm = true; onFormConsumed() }
+    }
+
+    if (data == null) {
+        Text(strings("no_activity"), modifier = Modifier.padding(16.dp)); return
+    }
+    val profile = data.profile
+    val range: Pair<Long?, Long?> = if (preset == "custom") {
+        (Dates.parse(customFrom) ?: Dates.todayEpochDay()) to (Dates.parse(customTo) ?: Dates.todayEpochDay())
+    } else Dates.presetRange(preset)
+
+    fun inRange(day: Long) = (range.first == null || day >= range.first!!) && (range.second == null || day <= range.second!!)
+    val periodExpenses = data.expenses.filter { inRange(it.epochDay) }
+    val filtered = periodExpenses.filter {
+        search.isBlank() || it.description.contains(search, true) || it.categoryName.contains(search, true) || it.supplier.contains(search, true)
+    }
+    val total = periodExpenses.sumOf { it.amountMinor }
+    val byCategory = periodExpenses.groupBy { it.categoryName.ifBlank { "…" } }.mapValues { (_, l) -> l.sumOf { it.amountMinor } }
+    val expCategories = data.categories.filter { it.kind == "EXPENSE" }
+
+    LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        item {
+            Spacer(Modifier.height(8.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(strings("expenses"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Button(onClick = { editing = null; showForm = true }) {
+                    Icon(Icons.Filled.Add, contentDescription = null); Text(strings("record_expense"))
+                }
+            }
+            ErrorBanner(error)
+            Spacer(Modifier.height(8.dp))
+            PeriodSelector(strings, preset, { preset = it }, customFrom, { customFrom = it }, customTo, { customTo = it })
+            Spacer(Modifier.height(8.dp))
+            StatCard(strings("total_opex") + " (" + presetLabel(strings, preset) + ")", moneyText(total, profile), Modifier.fillMaxWidth())
+            Spacer(Modifier.height(8.dp))
+            LabeledField(search, { search = it }, strings("search"))
+            SectionTitle(strings("breakdown"))
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp)) { BreakdownBars(byCategory, profile) }
+            }
+        }
+        if (showForm) {
+            item {
+                ExpenseForm(
+                    repo = repo, strings = strings,
+                    categories = expCategories.map { it.id to it.name },
+                    groups = data.groups.map { it.id to "${it.name} (${it.species})" },
+                    cycles = data.cycles.map { it.id to it.cropName },
+                    suppliers = data.suppliers.map { it.name },
+                    editing = editing,
+                    onCancel = { showForm = false; editing = null },
+                    onSaved = { showForm = false; editing = null; error = null; onChanged() },
+                    onError = { error = it }
+                )
+            }
+        }
+        item { SectionTitle(strings("expenses") + " (${filtered.size})") }
+        if (filtered.isEmpty()) item { EmptyState(strings("no_records")) }
+        items(filtered) { exp ->
+            Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable { editing = exp; showForm = true }) {
+                Row(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(exp.description.ifBlank { exp.categoryName }, fontWeight = FontWeight.Bold)
+                        Text("${exp.categoryName} · ${Dates.format(exp.epochDay)}" + if (exp.supplier.isNotBlank()) " · ${exp.supplier}" else "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text("-" + moneyText(exp.amountMinor, profile), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
+                    IconButton(onClick = { editing = exp; showForm = true }) { Icon(Icons.Filled.Edit, contentDescription = strings("edit")) }
+                    IconButton(onClick = { deleteTarget = exp }) { Icon(Icons.Filled.Delete, contentDescription = strings("delete")) }
+                }
+            }
+        }
+        item { Spacer(Modifier.height(24.dp)) }
+    }
+
+    deleteTarget?.let { target ->
+        ConfirmDeleteDialog(strings,
+            onConfirm = {
+                scope.launch {
+                    try { withContext(Dispatchers.IO) { repo.deleteExpense(target.id) }; deleteTarget = null; onChanged() }
+                    catch (e: Exception) { error = e.message; deleteTarget = null }
+                }
+            },
+            onDismiss = { deleteTarget = null })
+    }
+}
+
+@Composable
+private fun ExpenseForm(
+    repo: FarmRepository,
+    strings: UiStrings,
+    categories: List<Pair<Long, String>>,
+    groups: List<Pair<Long, String>>,
+    cycles: List<Pair<Long, String>>,
+    suppliers: List<String>,
+    editing: ExpenseEntity?,
+    onCancel: () -> Unit,
+    onSaved: () -> Unit,
+    onError: (String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var categoryId by remember(editing?.id) { mutableStateOf(editing?.categoryId ?: (categories.firstOrNull()?.first ?: 0L)) }
+    var description by remember(editing?.id) { mutableStateOf(editing?.description ?: "") }
+    var amount by remember(editing?.id) { mutableStateOf(editing?.let { Money.minorToPlain(it.amountMinor) } ?: "") }
+    var dateText by remember(editing?.id) { mutableStateOf(Dates.format(editing?.epochDay ?: Dates.todayEpochDay())) }
+    var method by remember(editing?.id) { mutableStateOf(editing?.paymentMethod ?: "Cash") }
+    var supplier by remember(editing?.id) { mutableStateOf(editing?.supplier ?: "") }
+    var groupId by remember(editing?.id) { mutableStateOf(editing?.livestockGroupId ?: 0L) }
+    var cycleId by remember(editing?.id) { mutableStateOf(editing?.cropCycleId ?: 0L) }
+    var photo by remember(editing?.id) { mutableStateOf(editing?.receiptPath ?: "") }
+    var notes by remember(editing?.id) { mutableStateOf(editing?.notes ?: "") }
+    var newCategory by remember { mutableStateOf("") }
+    var saving by remember { mutableStateOf(false) }
+    val selectedCat = categories.firstOrNull { it.first == categoryId }?.second ?: ""
+    val selectedGroup = groups.firstOrNull { it.first == groupId }?.second ?: strings("no_link")
+    val selectedCycle = cycles.firstOrNull { it.first == cycleId }?.second ?: strings("no_link")
+
+    Card(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(if (editing == null) strings("record_expense") else strings("edit"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            LabeledField(description, { description = it }, strings("description"))
+            DropdownField(strings("expense_cat"), selectedCat, categories.map { it.first.toString() to it.second }) { categoryId = it.toLongOrNull() ?: 0L }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                LabeledField(newCategory, { newCategory = it }, strings("custom_category"), modifier = Modifier.weight(1f))
+                OutlinedButton(onClick = {
+                    if (newCategory.isNotBlank()) {
+                        scope.launch {
+                            try { withContext(Dispatchers.IO) { repo.addCategory(newCategory.trim(), "EXPENSE") }; newCategory = ""; onSaved() }
+                            catch (e: Exception) { onError(e.message ?: "Error") }
+                        }
+                    }
+                }) { Text(strings("add_category_btn")) }
+            }
+            MoneyField(amount, { amount = it }, strings("amount"))
+            DateField(dateText, { dateText = it }, strings("date"))
+            LabeledField(supplier, { supplier = it }, strings("supplier"))
+            if (suppliers.isNotEmpty()) {
+                Text(suppliers.distinct().take(6).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Text(strings("payment_method"), style = MaterialTheme.typography.labelLarge)
+            ChoiceRow(listOf("Cash", "Mobile money", "Bank transfer", "Credit", "Other"), method, { method = it })
+            DropdownField(strings("linked_group"), selectedGroup, listOf("0" to strings("no_group")) + groups.map { it.first.toString() to it.second }) { groupId = it.toLongOrNull() ?: 0L }
+            DropdownField(strings("linked_cycle"), selectedCycle, listOf("0" to strings("no_link")) + cycles.map { it.first.toString() to it.second }) { cycleId = it.toLongOrNull() ?: 0L }
+            PhotoField(photo, { photo = it }, strings)
+            LabeledField(notes, { notes = it }, strings("notes"), singleLine = false)
+            FormActions(strings, saving, onCancel, {
+                val minor = Money.parseToMinor(amount)
+                val day = Dates.parse(dateText)
+                if (minor == null || minor <= 0 || day == null) { onError(strings("amount_required") + " " + strings("date_required")); return@FormActions }
+                saving = true
+                scope.launch {
+                    try {
+                        withContext(Dispatchers.IO) {
+                            if (editing == null) {
+                                val id = repo.addExpense(categoryId, minor, day, description.trim(), method, supplier.trim(), groupId, cycleId, photo, notes.trim())
+                                repo.rememberSupplier(supplier)
+                                id
+                            } else {
+                                repo.updateExpense(editing.copy(categoryId = categoryId, amountMinor = minor, epochDay = day, description = description.trim(), paymentMethod = method, supplier = supplier.trim(), livestockGroupId = groupId, cropCycleId = cycleId, receiptPath = photo, notes = notes.trim()))
+                            }
+                        }
+                        saving = false; onSaved()
+                    } catch (e: Exception) { saving = false; onError(e.message ?: "Error") }
+                }
+            })
+        }
+    }
+}
