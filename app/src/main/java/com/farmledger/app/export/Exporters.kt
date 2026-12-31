@@ -9,6 +9,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import android.widget.Toast
 import androidx.core.content.FileProvider
 import com.farmledger.app.R
 import java.io.File
@@ -383,13 +384,18 @@ object Exporters {
         .replace("'", "&apos;")
 
     fun shareFile(context: Context, file: File, mimeType: String, chooserTitle: String = "Share") {
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = mimeType
-            putExtra(Intent.EXTRA_STREAM, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try {
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = mimeType
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(intent, chooserTitle))
+        } catch (e: Exception) {
+            // Never crash the app because a share target is unavailable.
+            Toast.makeText(context, e.message ?: "Could not share file", Toast.LENGTH_LONG).show()
         }
-        context.startActivity(Intent.createChooser(intent, chooserTitle))
     }
 
     fun shareText(context: Context, text: String, subject: String = "") {

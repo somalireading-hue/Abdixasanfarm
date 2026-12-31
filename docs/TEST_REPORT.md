@@ -155,6 +155,16 @@ this repository by CI on every push.
   hidden when editing an expense so stock is never added twice.
 - EN/SO parity re-checked (329 keys each).
 
+## Phase 8 fix (2027-01-01 backup-export crash)
+
+- Reported crash on **Export backup**: the export now streams the database
+  to the picked file in chunks (`exportBackupTo`, chunked Base64) instead of
+  building the whole backup — database bytes plus a full Base64 string — in
+  memory at once; the picker launches are guarded, and `shareFile` (PDF/
+  Excel) can no longer crash the app if a share target is unavailable.
+  No storage permission is required: the system picker grants access to
+  the single chosen file.
+
 ## Known limitations (documented, not hidden)
 
 - The APK is a **debug-signed** build (personal use). For Google Play or a

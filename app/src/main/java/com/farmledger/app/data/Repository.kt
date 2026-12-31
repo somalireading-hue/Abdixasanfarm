@@ -1425,6 +1425,35 @@ class FarmRepository(
      * app so Room re-opens the restored data. Checkpoint WAL first so the
      * file copy is complete and consistent.
      */
+    /**
+     * Streaming variant of [exportBackupJson]: writes the same JSON envelope
+     * directly to [out] without holding the whole database (or its Base64
+     * form) in memory at once.
+     */
+    suspend fun exportBackupTo(out: java.io.OutputStream) {
+        checkpoint()
+        val dbFile = context.getDatabasePath("farmledger.db")
+        require(dbFile.exists()) { "Database file not found" }
+        val prefix = "{\"app\":\"FarmLedger\",\"backupVersion\":1,\"createdAt\":" +
+            System.currentTimeMillis() + ",\"dbBase64\":\""
+        out.write(prefix.toByteArray(Charsets.UTF_8))
+        dbFile.inputStream().use { input ->
+            val buf = ByteArray(8192)
+            var carry = ByteArray(0)
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                val data = carry + buf.copyOf(n)
+                val full = data.size / 3 * 3
+                if (full > 0) out.write(Base64.encode(data.copyOf(full), Base64.NO_WRAP))
+                carry = data.copyOfRange(full, data.size)
+            }
+            if (carry.isNotEmpty()) out.write(Base64.encode(carry, Base64.NO_WRAP))
+        }
+        out.write("\"}".toByteArray(Charsets.UTF_8))
+        out.flush()
+    }
+
     suspend fun exportBackupJson(): String {
         checkpoint()
         val dbFile = context.getDatabasePath("farmledger.db")

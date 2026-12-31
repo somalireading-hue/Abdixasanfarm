@@ -114,10 +114,9 @@ fun SettingsScreen(
         if (uri != null) {
             scope.launch {
                 try {
-                    val json = withContext(Dispatchers.IO) { repo.exportBackupJson() }
                     withContext(Dispatchers.IO) {
                         context.contentResolver.openOutputStream(uri)?.use { out ->
-                            out.write(json.toByteArray(Charsets.UTF_8))
+                            repo.exportBackupTo(out)
                         } ?: throw IllegalArgumentException("Could not write file")
                     }
                     info = strings("backup_saved")
@@ -402,10 +401,16 @@ fun SettingsScreen(
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(strings("backup_saved"), style = MaterialTheme.typography.bodySmall)
                     Button(onClick = {
-                        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-                        backupCreateLauncher.launch("FarmLedger_Backup_$stamp.farmledger-backup.json")
+                        try {
+                            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                            backupCreateLauncher.launch("FarmLedger_Backup_$stamp.farmledger-backup.json")
+                        } catch (e: Exception) { error = e.message }
                     }, modifier = Modifier.fillMaxWidth()) { Text(strings("export_backup")) }
-                    OutlinedButton(onClick = { restoreLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }, modifier = Modifier.fillMaxWidth(), enabled = !restoreBusy) {
+                    OutlinedButton(onClick = {
+                        try {
+                            restoreLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                        } catch (e: Exception) { error = e.message }
+                    }, modifier = Modifier.fillMaxWidth(), enabled = !restoreBusy) {
                         Text(strings("restore_backup"))
                     }
                     Text(strings("restore_done"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
