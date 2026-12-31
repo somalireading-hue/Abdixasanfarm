@@ -36,6 +36,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.farmledger.app.data.FarmRepository
 import com.farmledger.app.data.InvestmentEntity
+import com.farmledger.app.data.InventoryItemEntity
+import com.farmledger.app.data.InventoryMovementEntity
 import com.farmledger.app.domain.Dates
 import com.farmledger.app.domain.Money
 import com.farmledger.app.domain.TxType
@@ -205,6 +207,7 @@ fun InvestmentsScreen(
                 repo = repo, strings = strings, profile = profile,
                 categories = invCategories.map { it.id to it.name },
                 assets = data.assets,
+                inventory = data.inventoryItems,
                 editing = editing,
                 onCancel = { showForm = false; editing = null },
                 onSaved = {
@@ -240,6 +243,7 @@ private fun InvestmentForm(
     profile: com.farmledger.app.data.FarmProfileEntity,
     categories: List<Pair<Long, String>>,
     assets: List<com.farmledger.app.data.FarmAssetEntity>,
+    inventory: List<InventoryItemEntity>,
     editing: InvestmentEntity?,
     onCancel: () -> Unit,
     onSaved: () -> Unit,
@@ -255,6 +259,7 @@ private fun InvestmentForm(
     var method by remember(editing?.id) { mutableStateOf(editing?.paymentMethod ?: "Cash") }
     var photo by remember(editing?.id) { mutableStateOf(editing?.receiptPath ?: "") }
     var notes by remember(editing?.id) { mutableStateOf(editing?.notes ?: "") }
+    var invRows by remember(editing?.id) { mutableStateOf<List<ExpenseInvRow>>(emptyList()) }
     var createsAsset by remember(editing?.id) { mutableStateOf(editing?.createsAsset ?: false) }
     val linkedAsset = editing?.takeIf { it.assetId != 0L }?.let { e -> assets.firstOrNull { it.id == e.assetId } }
     var assetName by remember(editing?.id) { mutableStateOf(linkedAsset?.name ?: editing?.name ?: "") }
@@ -304,6 +309,22 @@ private fun InvestmentForm(
                 LabeledField(assetCategory, { assetCategory = it }, strings("asset_category_f"))
             }
             LabeledField(notes, { notes = it }, strings("notes"), singleLine = false)
+            if (editing == null) {
+                Text(strings("exp_inv_title"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                Text(strings("pur_inv_hint"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                invRows.forEach { row ->
+                    ExpenseInvRowEditor(
+                        strings, row, inventory,
+                        onChange = { updated ->
+                            invRows = invRows.map { if (it.key == row.key) updated else it }
+                        },
+                        onRemove = { invRows = invRows.filter { it.key != row.key } }
+                    )
+                }
+                OutlinedButton(onClick = { invRows = invRows + ExpenseInvRow() }, modifier = Modifier.fillMaxWidth()) {
+                    Text(strings("inv_add_row"))
+                }
+            }
             FormActions(strings, saving, onCancel, {
                 val minor = Money.parseToMinor(amount)
                 val day = Dates.parse(dateText)
@@ -312,6 +333,20 @@ private fun InvestmentForm(
                 if (amountError || dateError || name.isBlank()) {
                     onError(strings("amount_required") + " " + strings("date_required"))
                     return@FormActions
+                }
+                // Validate inventory rows before saving anything.
+                val parsedRows = mutableListOf<Triple<ExpenseInvRow, Double, Long>>()
+                if (editing == null) {
+                    for (row in invRows) {
+                        val qText = row.qty.replace(",", ".").trim()
+                        if (qText.isBlank()) continue
+                        val q = qText.toDoubleOrNull()
+                        if (q == null || q <= 0.0) { onError(strings("quantity")); return@FormActions }
+                        if (row.itemId == 0L && row.name.isBlank()) { onError(strings("inv_name")); return@FormActions }
+                        val c = if (row.unitCost.isBlank()) 0L else Money.parseToMinor(row.unitCost)
+                        if (c == null) { onError(strings("inv_unit_cost")); return@FormActions }
+                        parsedRows.add(Triple(row, q, c))
+                    }
                 }
                 saving = true
                 scope.launch {
@@ -325,6 +360,21 @@ private fun InvestmentForm(
                                     notes = notes.trim(), createsAsset = createsAsset,
                                     assetName = assetName, assetCategory = assetCategory.ifBlank { selectedCatName }
                                 )
+                                for ((row, q, c) in parsedRows) {
+                                    if (row.itemId > 0L) {
+                                        repo.addInventoryMovement(
+                                            InventoryMovementEntity(itemId = row.itemId, type = "IN", quantity = q, unitCostMinor = c, epochDay = day!!)
+                                        )
+                                    } else {
+                                        repo.addInventoryItem(
+                                            InventoryItemEntity(
+                                                name = row.name.trim(), kind = row.kind,
+                                                unit = row.unit.trim().ifBlank { "piece" }, unitCostMinor = c
+                                            ),
+                                            openingQuantity = q, epochDay = day!!
+                                        )
+                                    }
+                                }
                             } else {
                                 repo.updateInvestment(
                                     editing.copy(

@@ -164,6 +164,9 @@ this repository by CI on every push.
   Excel) can no longer crash the app if a share target is unavailable.
   No storage permission is required: the system picker grants access to
   the single chosen file.
+- The **Investment** form has the same optional inventory rows as the
+  Expense form (shared row editor), so purchased items can go straight
+  into stock when investing too.
 
 ## Known limitations (documented, not hidden)
 

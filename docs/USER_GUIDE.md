@@ -159,8 +159,9 @@ Investment), then add the stock here.
   history, and to **Add stock**, **Use / take out**, or **Stocktake adjust**
   (set the new counted quantity; the change is recorded). Using more than
   you have is blocked.
-- When recording an **Expense**, you can also add the receipt's items to
-  stock straight from the expense form ("Add to inventory"): choose an
+- When recording an **Expense** or a new **Investment**, you can also add
+  the purchased items to stock straight from the form ("Add to inventory"):
+  choose an
   existing item or create a new one per row, set quantity and unit cost,
   and skip any items you don't want tracked.
 - The top cards show total items, **low-stock alerts** and the estimated

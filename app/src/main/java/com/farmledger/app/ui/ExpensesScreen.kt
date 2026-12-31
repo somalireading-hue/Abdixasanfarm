@@ -294,7 +294,7 @@ private fun ExpenseForm(
 }
 
 /** One optional "add to inventory" row inside the new-expense form. */
-private data class ExpenseInvRow(
+data class ExpenseInvRow(
     val key: Long = System.nanoTime(),
     val itemId: Long = 0L,
     val name: String = "",
@@ -305,7 +305,7 @@ private data class ExpenseInvRow(
 )
 
 @Composable
-private fun ExpenseInvRowEditor(
+fun ExpenseInvRowEditor(
     strings: UiStrings,
     row: ExpenseInvRow,
     inventory: List<InventoryItemEntity>,
