@@ -215,7 +215,9 @@ jobs:
               for tc in tree.iter("testcase"):
                   for fail in list(tc.iter("failure")) + list(tc.iter("error")):
                       msg = (fail.get("message") or "")[:300]
-                      print(f"::error::TESTCASE {tc.get('classname')}#{tc.get('name')} :: {msg}")
+                      txt = (fail.text or "").strip().splitlines()
+                      head = " | ".join(txt[:3])[:600]
+                      print(f"::error::TESTCASE {tc.get('classname')}#{tc.get('name')} :: {msg} :: {head}")
           PYEOF
           true
 

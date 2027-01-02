@@ -79,8 +79,18 @@ class PickerLaunchTest {
         return obj
     }
 
+    private fun tapBottomNav(label: String) {
+        // The More hub also has a big "More" headline; the bottom-nav tab is
+        // the clickable (travelling-last) match, so prefer clickable/last.
+        val matches = device.findObjects(By.text(label))
+        val target = matches.lastOrNull { it.isClickable } ?: matches.lastOrNull()
+        assertNotNull("bottom nav tab not found: $label", target)
+        target!!.click()
+        device.waitForIdle()
+    }
+
     private fun openSettings() {
-        tapText("More")
+        tapBottomNav("More")
         tapText("Settings")
         device.waitForIdle()
     }
