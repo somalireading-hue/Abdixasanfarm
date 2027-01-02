@@ -1,7 +1,13 @@
 package com.farmledger.app.ui
 
 import android.app.DatePickerDialog
+import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
+import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -47,6 +53,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -246,6 +253,104 @@ fun DropdownField(
     }
 }
 
+/**
+ * Sample size (power of two) so decoding a huge camera photo (e.g. 48 MP)
+ * fits [maxDim] on the long side without running out of memory. Pure
+ * function so it is unit-testable.
+ */
+fun computeSampleSize(width: Int, height: Int, maxDim: Int): Int {
+    var sample = 1
+    var longer = maxOf(width, height)
+    while (longer > 1 && longer / 2 >= maxDim) {
+        longer /= 2
+        sample *= 2
+    }
+    return sample
+}
+
+private fun rotateBitmapIfNeeded(context: Context, uri: Uri, bmp: Bitmap): Bitmap {
+    val rotation = runCatching {
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            when (ExifInterface(input).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                else -> 0f
+            }
+        } ?: 0f
+    }.getOrDefault(0f)
+    if (rotation == 0f) return bmp
+    val matrix = Matrix().apply { postRotate(rotation) }
+    val rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true)
+    if (rotated != bmp) bmp.recycle()
+    return rotated
+}
+
+private fun scaleBitmapToMax(bmp: Bitmap, maxDim: Int): Bitmap {
+    val longer = maxOf(bmp.width, bmp.height)
+    if (longer <= maxDim || longer == 0) return bmp
+    val scale = maxDim.toFloat() / longer
+    return Bitmap.createScaledBitmap(
+        bmp,
+        (bmp.width * scale).toInt().coerceAtLeast(1),
+        (bmp.height * scale).toInt().coerceAtLeast(1),
+        true
+    )
+}
+
+/**
+ * Copies the picked photo into app storage as a resized JPEG (long side
+ * max 1600px) so backups stay small and previews never decode the
+ * full-resolution camera image. Falls back to a raw copy only when the
+ * image cannot be decoded at all. Must run off the main thread.
+ */
+fun copyResizedPhoto(context: Context, uri: Uri): File {
+    val dir = File(context.filesDir, "photos").apply { mkdirs() }
+    val dest = File(dir, "photo_${System.currentTimeMillis()}.jpg")
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    runCatching {
+        context.contentResolver.openInputStream(uri)?.use { input -> BitmapFactory.decodeStream(input, null, bounds) }
+    }
+    val width = bounds.outWidth
+    val height = bounds.outHeight
+    if (width > 0 && height > 0) {
+        val opts = BitmapFactory.Options().apply { inSampleSize = computeSampleSize(width, height, 1600) }
+        val decoded = context.contentResolver.openInputStream(uri)?.use { input -> BitmapFactory.decodeStream(input, null, opts) }
+        if (decoded != null) {
+            val rotated = rotateBitmapIfNeeded(context, uri, decoded)
+            val scaled = scaleBitmapToMax(rotated, 1600)
+            dest.outputStream().use { out -> scaled.compress(Bitmap.CompressFormat.JPEG, 85, out) }
+            if (scaled != rotated) scaled.recycle()
+            if (rotated != decoded) rotated.recycle()
+            decoded.recycle()
+            return dest
+        }
+    }
+    // Undecodable format: keep a raw copy so the photo is at least attached.
+    context.contentResolver.openInputStream(uri)?.use { input ->
+        dest.outputStream().use { out -> input.copyTo(out) }
+    } ?: throw IllegalArgumentException("Could not read photo")
+    return dest
+}
+
+/** Decodes a down-sampled preview (never the full camera resolution). */
+fun decodeSampledPreview(path: String, maxDim: Int = 720): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(path, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    val opts = BitmapFactory.Options().apply {
+        inSampleSize = computeSampleSize(bounds.outWidth, bounds.outHeight, maxDim)
+    }
+    return BitmapFactory.decodeFile(path, opts)
+}
+
+/**
+ * Receipt/animal photo picker used by every form. The picked image is
+ * immediately copied (resized) into app storage on a background thread;
+ * any failure (lost URI permission, unsupported format, low memory) shows
+ * an inline error and leaves the rest of the form untouched — the app
+ * never crashes here, and the preview is always down-sampled.
+ */
 @Composable
 fun PhotoField(
     path: String,
@@ -254,31 +359,45 @@ fun PhotoField(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var error by remember { mutableStateOf<String?>(null) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
-            try {
-                val dir = File(context.filesDir, "photos").apply { mkdirs() }
-                val dest = File(dir, "photo_${System.currentTimeMillis()}.jpg")
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    dest.outputStream().use { out -> input.copyTo(out) }
+            scope.launch {
+                try {
+                    val file = withContext(Dispatchers.IO) { copyResizedPhoto(context, uri) }
+                    error = null
+                    onPath(file.absolutePath)
+                } catch (e: OutOfMemoryError) {
+                    error = strings("photo_error")
+                } catch (e: Exception) {
+                    error = strings("photo_error")
                 }
-                onPath(dest.absolutePath)
-            } catch (e: Exception) {
-                // Keep form usable without a photo.
             }
         }
     }
     Column(modifier = modifier.fillMaxWidth()) {
         Text("${strings("receipt_photo")} (${strings("optional")})", style = MaterialTheme.typography.labelLarge)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Button(onClick = { launcher.launch("image/*") }) { Text(strings("choose_photo")) }
+            Button(onClick = {
+                try {
+                    launcher.launch("image/*")
+                } catch (e: Exception) {
+                    error = strings("photo_error")
+                }
+            }) { Text(strings("choose_photo")) }
             if (path.isNotBlank()) {
                 Spacer(Modifier.width(8.dp))
                 TextButton(onClick = { onPath("") }) { Text(strings("delete")) }
             }
         }
+        if (error != null) {
+            Text(error!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        }
         if (path.isNotBlank() && File(path).exists()) {
-            val bitmap = remember(path) { BitmapFactory.decodeFile(path) }
+            val bitmap = remember(path) {
+                runCatching { decodeSampledPreview(path) }.getOrNull()
+            }
             if (bitmap != null) {
                 Image(
                     bitmap = bitmap.asImageBitmap(),
@@ -595,8 +714,11 @@ fun txTypeLabel(strings: UiStrings, txType: String): String = when (txType) {
 }
 
 /**
- * PDF + Excel export buttons for a list screen. [rows] are plain strings
- * (money pre-formatted with Money.minorToPlain so Excel cells stay numeric).
+ * Export buttons for a list screen. PDF creates the file and opens it
+ * directly in a PDF viewer (separate Share button sends the same PDF);
+ * Excel creates and shares the workbook. The click handlers always use
+ * the latest composed [rows]/[headers]/totals (rememberUpdatedState), so
+ * the file always matches what is on screen with the same date filter.
  */
 @Composable
 fun ExportButtonsRow(
@@ -612,6 +734,12 @@ fun ExportButtonsRow(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val xlsxMime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    val currentTitle by rememberUpdatedState(title)
+    val currentSubtitle by rememberUpdatedState(subtitle)
+    val currentHeaders by rememberUpdatedState(headers)
+    val currentRows by rememberUpdatedState(rows)
+    val currentTotalLabel by rememberUpdatedState(totalLabel)
+    val currentTotalText by rememberUpdatedState(totalText)
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -619,10 +747,14 @@ fun ExportButtonsRow(
         OutlinedButton(
             onClick = {
                 scope.launch {
-                    val file = withContext(Dispatchers.IO) {
-                        Exporters.writePdfFile(context, "$fileBase.pdf", title, subtitle, headers, rows, totalLabel, totalText)
+                    try {
+                        val file = withContext(Dispatchers.IO) {
+                            Exporters.writePdfFile(context, "$fileBase.pdf", currentTitle, currentSubtitle, currentHeaders, currentRows, currentTotalLabel, currentTotalText)
+                        }
+                        Exporters.openPdf(context, file, strings("no_pdf_app"))
+                    } catch (e: Exception) {
+                        Toast.makeText(context, strings("export_failed"), Toast.LENGTH_LONG).show()
                     }
-                    Exporters.shareFile(context, file, "application/pdf", strings("share_t"))
                 }
             },
             modifier = Modifier.weight(1f)
@@ -630,10 +762,29 @@ fun ExportButtonsRow(
         OutlinedButton(
             onClick = {
                 scope.launch {
-                    val file = withContext(Dispatchers.IO) {
-                        Exporters.writeXlsxFile(context, fileBase, title, headers, rows, totalLabel, totalText)
+                    try {
+                        val file = withContext(Dispatchers.IO) {
+                            Exporters.writePdfFile(context, "$fileBase.pdf", currentTitle, currentSubtitle, currentHeaders, currentRows, currentTotalLabel, currentTotalText)
+                        }
+                        Exporters.shareFile(context, file, "application/pdf", strings("share_t"))
+                    } catch (e: Exception) {
+                        Toast.makeText(context, strings("export_failed"), Toast.LENGTH_LONG).show()
                     }
-                    Exporters.shareFile(context, file, xlsxMime, strings("share_t"))
+                }
+            },
+            modifier = Modifier.weight(1f)
+        ) { Text(strings("share_t")) }
+        OutlinedButton(
+            onClick = {
+                scope.launch {
+                    try {
+                        val file = withContext(Dispatchers.IO) {
+                            Exporters.writeXlsxFile(context, fileBase, currentTitle, currentHeaders, currentRows, currentTotalLabel, currentTotalText)
+                        }
+                        Exporters.shareFile(context, file, xlsxMime, strings("share_t"))
+                    } catch (e: Exception) {
+                        Toast.makeText(context, strings("export_failed"), Toast.LENGTH_LONG).show()
+                    }
                 }
             },
             modifier = Modifier.weight(1f)

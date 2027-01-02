@@ -48,6 +48,11 @@ Buying a breeding goat for $100 = livestock asset purchase. Feeding that goat = 
 - **Fingerprint unlock:** optional biometric unlock (AndroidX Biometric) as
   an alternative to the existing PIN lock; a PIN is required first.
 
+- **Customers & invoices:** save customers (name/phone/notes), pick them
+  when recording income, and see each customer's invoices, payment
+  history and total owed, with a statement PDF. Every income carries a
+  permanent invoice ID (`AHT-2027-0001`, never reused, searchable, shown
+  on screen/PDF/Excel) and tapping PDF opens it in a viewer app.
 - **Inventory:** track stock quantities for consumables (fertilizer,
   petrol, diesel, feed) and durable tools (shovels, axes, buckets) —
   opening stock, add/use/stocktake movements, low-stock warnings and stock

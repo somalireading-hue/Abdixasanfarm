@@ -35,6 +35,7 @@ data class AllData(
     val incomes: List<IncomeEntity> = emptyList(),
     val loans: List<LoanEntity> = emptyList(),
     val loanPayments: List<LoanPaymentEntity> = emptyList(),
+    val payments: List<PaymentRecordEntity> = emptyList(),
     val customers: List<CustomerEntity> = emptyList(),
     val suppliers: List<SupplierEntity> = emptyList(),
     val audit: List<AuditLogEntity> = emptyList(),
@@ -109,6 +110,10 @@ class FarmRepository(
     suspend fun loadAll(): AllData {
         val profile = profileDao.get() ?: FarmProfileEntity()
         val payments = loanPaymentDao.all()
+        // Permanent invoice numbers + saved-customer links are filled in here
+        // (idempotent, cheap when already done) so every screen, PDF and
+        // Excel export sees the same records.
+        val ensured = ensureInvoiceIdsAndCustomerLinks(incomeDao.all(), customerDao.all())
         return AllData(
             profile = profile,
             categories = categoryDao.allActive(),
@@ -124,10 +129,11 @@ class FarmRepository(
             cycles = cycleDao.all(),
             harvests = harvestDao.all(),
             expenses = expenseDao.all(),
-            incomes = incomeDao.all(),
+            incomes = ensured.first,
             loans = loanDao.all(),
             loanPayments = payments,
-            customers = customerDao.all(),
+            customers = ensured.second,
+            payments = paymentDao.all(),
             suppliers = supplierDao.all(),
             audit = auditDao.recent(200),
             workers = workerDao.all(),
@@ -513,21 +519,147 @@ class FarmRepository(
         log("Expense", id, "DELETE", item, null)
     }
 
+
+    // ------------------------------------------- invoice IDs & customer links
+    /** Exact-name key for customer matching: trimmed, single-spaced, case-folded.
+     *  Similar (but not identical) names deliberately produce different keys,
+     *  so customers are never merged without the user asking. */
+    private fun normalizeCustomerKey(name: String): String =
+        name.trim().replace(Regex("\\s+"), " ").lowercase()
+
+    private fun displayCustomerName(name: String): String =
+        name.trim().replace(Regex("\\s+"), " ")
+
+    private fun invoiceYearOf(epochDay: Long): Int = java.time.LocalDate.ofEpochDay(epochDay).year
+
+    private fun parseInvoiceSeq(invoiceId: String): Int =
+        invoiceId.substringAfterLast("-").toIntOrNull() ?: 0
+
+    private fun parseInvoiceYear(invoiceId: String): Int =
+        invoiceId.split("-").getOrNull(1)?.toIntOrNull() ?: 0
+
+    /**
+     * Next never-reused sequence number for [year]. The high-water mark is
+     * stored in app settings (part of the backup), so deleting an invoice
+     * can never make its number available again.
+     */
+    private suspend fun nextInvoiceSeq(year: Int, existingMax: Int): Int {
+        val key = "invoice_seq_$year"
+        val stored = getSetting(key, "0").toIntOrNull() ?: 0
+        val next = maxOf(stored, existingMax) + 1
+        setSetting(key, next.toString())
+        return next
+    }
+
+    private suspend fun newInvoiceId(epochDay: Long): String {
+        val year = invoiceYearOf(epochDay)
+        val existingMax = incomeDao.all()
+            .filter { it.invoiceId.isNotBlank() && parseInvoiceYear(it.invoiceId) == year }
+            .maxOfOrNull { parseInvoiceSeq(it.invoiceId) } ?: 0
+        val seq = nextInvoiceSeq(year, existingMax)
+        return "AHT-$year-" + seq.toString().padStart(4, '0')
+    }
+
+    /**
+     * One-time/backfill pass: every income without an invoice number gets
+     * the next permanent AHT-YYYY-NNNN number (in date order), and every
+     * income with a customer name is linked to the saved customer with
+     * exactly that name (created if needed). Similar-but-different names
+     * stay separate customers. Idempotent: after the first pass this only
+     * reads. Returns the updated income/customer lists for [loadAll].
+     */
+    private suspend fun ensureInvoiceIdsAndCustomerLinks(
+        incomes: List<IncomeEntity>,
+        customers: List<CustomerEntity>
+    ): Pair<List<IncomeEntity>, List<CustomerEntity>> {
+        var incomeList = incomes
+        val customerList = customers.toMutableList()
+
+        val missing = incomeList.filter { it.invoiceId.isBlank() }
+            .sortedWith(compareBy({ it.epochDay }, { it.id }))
+        if (missing.isNotEmpty()) {
+            val counters = mutableMapOf<Int, Int>()
+            for (inc in missing) {
+                val year = invoiceYearOf(inc.epochDay)
+                val current = counters[year] ?: run {
+                    val existingMax = incomeList
+                        .filter { it.invoiceId.isNotBlank() && parseInvoiceYear(it.invoiceId) == year }
+                        .maxOfOrNull { parseInvoiceSeq(it.invoiceId) } ?: 0
+                    val stored = getSetting("invoice_seq_$year", "0").toIntOrNull() ?: 0
+                    maxOf(existingMax, stored)
+                }
+                val seq = current + 1
+                counters[year] = seq
+                setSetting("invoice_seq_$year", seq.toString())
+                val updated = inc.copy(invoiceId = "AHT-$year-" + seq.toString().padStart(4, '0'))
+                incomeDao.update(updated)
+                incomeList = incomeList.map { if (it.id == inc.id) updated else it }
+            }
+        }
+
+        for (inc in incomeList.filter { it.customerId == 0L && it.customer.isNotBlank() }) {
+            val key = normalizeCustomerKey(inc.customer)
+            var cust = customerList.firstOrNull { normalizeCustomerKey(it.name) == key }
+            if (cust == null) {
+                val clean = displayCustomerName(inc.customer)
+                val id = customerDao.insert(CustomerEntity(name = clean))
+                cust = CustomerEntity(id = id, name = clean)
+                customerList.add(cust)
+            }
+            val updated = inc.copy(customerId = cust.id, customer = cust.name)
+            incomeDao.update(updated)
+            incomeList = incomeList.map { if (it.id == inc.id) updated else it }
+        }
+
+        // Keep the displayed name in step when a saved customer is renamed.
+        for (inc in incomeList.filter { it.customerId > 0L }) {
+            val cust = customerList.firstOrNull { it.id == inc.customerId } ?: continue
+            if (inc.customer != cust.name) {
+                val updated = inc.copy(customer = cust.name)
+                incomeDao.update(updated)
+                incomeList = incomeList.map { if (it.id == inc.id) updated else it }
+            }
+        }
+        return incomeList to customerList
+    }
+
+    /**
+     * Resolves a (possibly typed) customer name / picked customer id to a
+     * saved customer: a picked id wins, otherwise an exact-name match is
+     * reused, otherwise a new name-only customer is created. Returns
+     * (customerId, canonical display name); (0, "") when there is no name.
+     */
+    private suspend fun resolveCustomer(name: String, customerId: Long): Pair<Long, String> {
+        if (customerId > 0L) {
+            val cust = customerDao.byId(customerId)
+            if (cust != null) return cust.id to cust.name
+        }
+        val clean = displayCustomerName(name)
+        if (clean.isBlank()) return 0L to ""
+        val key = normalizeCustomerKey(clean)
+        val existing = customerDao.all().firstOrNull { normalizeCustomerKey(it.name) == key }
+        if (existing != null) return existing.id to existing.name
+        val id = customerDao.insert(CustomerEntity(name = clean))
+        return id to clean
+    }
+
     // ------------------------------------------------------------------ income
     suspend fun addIncome(
         categoryId: Long, product: String, quantity: Double, unit: String, unitPriceMinor: Long,
         totalMinor: Long, amountReceivedMinor: Long, epochDay: Long, customer: String,
         paymentMethod: String, receiptPath: String, notes: String, cropCycleId: Long = 0L,
-        livestockGroupId: Long = 0L
+        livestockGroupId: Long = 0L, customerId: Long = 0L
     ): Long = inTx {
         require(totalMinor > 0) { "Total amount must be greater than zero" }
         require(amountReceivedMinor in 0..totalMinor) { "Amount received cannot exceed total" }
+        val (resolvedCustomerId, resolvedCustomerName) = resolveCustomer(customer, customerId)
+        val invoiceId = newInvoiceId(epochDay)
         val cat = categoryById(categoryId)
         val txId = txDao.insert(
             FinancialTransactionEntity(
                 txType = TxType.INCOME_CASH.name, amountMinor = amountReceivedMinor, epochDay = epochDay,
                 categoryId = categoryId, categoryName = cat?.name ?: "",
-                description = product, partyName = customer, paymentMethod = paymentMethod,
+                description = product, partyName = resolvedCustomerName, paymentMethod = paymentMethod,
                 relatedType = "INCOME", receiptPath = receiptPath, notes = notes
             )
         )
@@ -536,9 +668,10 @@ class FarmRepository(
                 txId = txId, categoryId = categoryId, categoryName = cat?.name ?: "",
                 categoryKey = cat?.systemKey ?: "", product = product, quantity = quantity, unit = unit,
                 unitPriceMinor = unitPriceMinor, totalMinor = totalMinor,
-                amountReceivedMinor = amountReceivedMinor, epochDay = epochDay, customer = customer,
+                amountReceivedMinor = amountReceivedMinor, epochDay = epochDay, customer = resolvedCustomerName,
                 paymentMethod = paymentMethod, receiptPath = receiptPath, notes = notes,
-                cropCycleId = cropCycleId, livestockGroupId = livestockGroupId
+                cropCycleId = cropCycleId, livestockGroupId = livestockGroupId,
+                customerId = resolvedCustomerId, invoiceId = invoiceId
             )
         )
         txDao.update((txDao.byId(txId) ?: error("tx missing")).copy(relatedId = incId))
@@ -551,9 +684,15 @@ class FarmRepository(
         require(item.totalMinor > 0) { "Total must be greater than zero" }
         require(item.amountReceivedMinor in 0..item.totalMinor) { "Amount received cannot exceed total" }
         val cat = categoryById(item.categoryId)
+        val (resolvedCustomerId, resolvedCustomerName) = resolveCustomer(item.customer, item.customerId)
+        // Invoice numbers are permanent: editing (even the date/year) never changes them.
+        val permanentInvoiceId = item.invoiceId.ifBlank { before.invoiceId }.ifBlank { newInvoiceId(item.epochDay) }
         val updated = item.copy(
             categoryName = cat?.name ?: item.categoryName,
-            categoryKey = cat?.systemKey ?: item.categoryKey
+            categoryKey = cat?.systemKey ?: item.categoryKey,
+            customerId = resolvedCustomerId,
+            customer = resolvedCustomerName,
+            invoiceId = permanentInvoiceId
         )
         incomeDao.update(updated)
         // Keep the original cash transaction in step with amount received so far,
@@ -849,19 +988,21 @@ class FarmRepository(
         }
         val catName = "Livestock sales"
         val catId = categoryDao.allActive().firstOrNull { it.systemKey == "livestock_sales" }?.id ?: 0L
+        val (resolvedCustomerId, resolvedCustomerName) = resolveCustomer(customer, 0L)
+        val invoiceId = newInvoiceId(epochDay)
         val txId = txDao.insert(
             FinancialTransactionEntity(
                 txType = TxType.INCOME_CASH.name, amountMinor = amountReceivedMinor, epochDay = epochDay,
                 categoryId = catId, categoryName = catName,
                 description = productLabel.ifBlank { "Livestock sale" },
-                partyName = customer, paymentMethod = paymentMethod, relatedType = "INCOME"
+                partyName = resolvedCustomerName, paymentMethod = paymentMethod, relatedType = "INCOME"
             )
         )
         val movementId = movementDao.insert(
             LivestockMovementEntity(
                 animalId = animalId, groupId = groupId, type = MovementType.SALE.name, quantity = quantity,
                 epochDay = epochDay, unitPriceMinor = unitPriceMinor, totalMinor = totalMinor,
-                species = species, partyName = customer, txId = txId, notes = notes
+                species = species, partyName = resolvedCustomerName, txId = txId, notes = notes
             )
         )
         val incomeId = incomeDao.insert(
@@ -869,9 +1010,10 @@ class FarmRepository(
                 txId = txId, categoryId = catId, categoryName = catName, categoryKey = "livestock_sales",
                 product = productLabel.ifBlank { "$species sale" }, quantity = quantity.toDouble(), unit = "animals",
                 unitPriceMinor = unitPriceMinor, totalMinor = totalMinor,
-                amountReceivedMinor = amountReceivedMinor, epochDay = epochDay, customer = customer,
+                amountReceivedMinor = amountReceivedMinor, epochDay = epochDay, customer = resolvedCustomerName,
                 paymentMethod = paymentMethod, notes = notes,
-                livestockMovementId = movementId, livestockGroupId = groupId, livestockAnimalId = animalId
+                livestockMovementId = movementId, livestockGroupId = groupId, livestockAnimalId = animalId,
+                customerId = resolvedCustomerId, invoiceId = invoiceId
             )
         )
         txDao.update((txDao.byId(txId) ?: error("tx missing")).copy(relatedId = incomeId))
@@ -1068,12 +1210,57 @@ class FarmRepository(
     }
 
     // ------------------------------------------------------- customers/suppliers
-    suspend fun rememberCustomer(name: String) {
-        val clean = name.trim()
-        if (clean.isBlank()) return
-        if (customerDao.all().none { it.name.equals(clean, ignoreCase = true) }) {
-            customerDao.insert(CustomerEntity(name = clean))
+    /**
+     * Finds the saved customer with exactly this name (trimmed, single-spaced,
+     * case-insensitive) or creates a name-only one. Similar-but-different
+     * names are deliberately NOT merged. Returns the customer id (0 if blank).
+     */
+    suspend fun rememberCustomer(name: String): Long {
+        val clean = displayCustomerName(name)
+        if (clean.isBlank()) return 0L
+        val key = normalizeCustomerKey(clean)
+        val existing = customerDao.all().firstOrNull { normalizeCustomerKey(it.name) == key }
+        if (existing != null) return existing.id
+        return customerDao.insert(CustomerEntity(name = clean))
+    }
+
+    /**
+     * Saves a customer with phone/notes. If an exact-name customer already
+     * exists it is reused (and its phone/notes filled in when provided);
+     * a similar-but-different name always creates a new customer.
+     */
+    suspend fun addCustomer(name: String, phone: String, notes: String): Long = inTx {
+        val clean = displayCustomerName(name)
+        require(clean.isNotBlank()) { "Customer name is required" }
+        val key = normalizeCustomerKey(clean)
+        val existing = customerDao.all().firstOrNull { normalizeCustomerKey(it.name) == key }
+        if (existing != null) {
+            val merged = existing.copy(
+                phone = phone.trim().ifBlank { existing.phone },
+                notes = notes.trim().ifBlank { existing.notes }
+            )
+            customerDao.update(merged)
+            log("Customer", existing.id, "UPDATE", existing, merged)
+            return@inTx existing.id
         }
+        val id = customerDao.insert(
+            CustomerEntity(name = clean, phone = phone.trim(), notes = notes.trim())
+        )
+        log("Customer", id, "CREATE", null, clean)
+        id
+    }
+
+    /** Edits a saved customer; linked invoices pick up the new display name. */
+    suspend fun updateCustomer(customer: CustomerEntity) = inTx {
+        val before = customerDao.byId(customer.id) ?: throw IllegalArgumentException("Customer not found")
+        val clean = displayCustomerName(customer.name)
+        require(clean.isNotBlank()) { "Customer name is required" }
+        val updated = customer.copy(name = clean, phone = customer.phone.trim(), notes = customer.notes.trim())
+        customerDao.update(updated)
+        for (inc in incomeDao.all().filter { it.customerId == customer.id && it.customer != clean }) {
+            incomeDao.update(inc.copy(customer = clean))
+        }
+        log("Customer", customer.id, "UPDATE", before, updated)
     }
 
     suspend fun rememberSupplier(name: String) {
@@ -1523,14 +1710,12 @@ class FarmRepository(
      * directly to [out] without holding the whole database (or its Base64
      * form) in memory at once.
      */
-    suspend fun exportBackupTo(out: java.io.OutputStream) {
-        checkpoint()
-        val dbFile = context.getDatabasePath("farmledger.db")
-        require(dbFile.exists()) { "Database file not found" }
-        val prefix = "{\"app\":\"FarmLedger\",\"backupVersion\":1,\"createdAt\":" +
-            System.currentTimeMillis() + ",\"dbBase64\":\""
-        out.write(prefix.toByteArray(Charsets.UTF_8))
-        dbFile.inputStream().use { input ->
+    /** Folder where receipt/animal photos are copied on pick (see PhotoField). */
+    fun photoDir(): File = File(context.filesDir, "photos").apply { mkdirs() }
+
+    /** Streams [file] to [out] as Base64 without holding it in memory. */
+    private fun writeBase64Streamed(file: File, out: java.io.OutputStream) {
+        file.inputStream().use { input ->
             val buf = ByteArray(8192)
             var carry = ByteArray(0)
             while (true) {
@@ -1543,21 +1728,68 @@ class FarmRepository(
             }
             if (carry.isNotEmpty()) out.write(Base64.encode(carry, Base64.NO_WRAP))
         }
-        out.write("\"}".toByteArray(Charsets.UTF_8))
+    }
+
+    private fun jsonEscape(value: String): String =
+        value.replace("\\", "\\\\").replace("\"", "\\\"")
+
+    /**
+     * Streaming variant of [exportBackupJson]: writes the JSON envelope
+     * directly to [out] without holding the whole database (or its Base64
+     * form) in memory. Backup version 2 also embeds every photo in the
+     * photos folder (as "photos": {fileName: base64}) so receipt photos
+     * survive restore on a new phone. Version 1 backups are still readable
+     * by [decodeBackupBytes]/[restoreBackupPhotos] (no photos key = none).
+     */
+    suspend fun exportBackupTo(out: java.io.OutputStream) {
+        checkpoint()
+        val dbFile = context.getDatabasePath("farmledger.db")
+        require(dbFile.exists()) { "Database file not found" }
+        val prefix = "{\"app\":\"FarmLedger\",\"backupVersion\":2,\"createdAt\":" +
+            System.currentTimeMillis() + ",\"dbBase64\":\""
+        out.write(prefix.toByteArray(Charsets.UTF_8))
+        writeBase64Streamed(dbFile, out)
+        val photos = photoDir().listFiles()?.filter { it.isFile }?.sortedBy { it.name } ?: emptyList()
+        out.write("\",\"photos\":{".toByteArray(Charsets.UTF_8))
+        photos.forEachIndexed { index, photo ->
+            if (index > 0) out.write(",".toByteArray(Charsets.UTF_8))
+            out.write(("\"" + jsonEscape(photo.name) + "\":\"").toByteArray(Charsets.UTF_8))
+            writeBase64Streamed(photo, out)
+            out.write("\"".toByteArray(Charsets.UTF_8))
+        }
+        out.write("}}".toByteArray(Charsets.UTF_8))
         out.flush()
     }
 
     suspend fun exportBackupJson(): String {
-        checkpoint()
-        val dbFile = context.getDatabasePath("farmledger.db")
-        require(dbFile.exists()) { "Database file not found" }
-        val bytes = dbFile.readBytes()
-        val obj = JSONObject()
-        obj.put("app", "FarmLedger")
-        obj.put("backupVersion", 1)
-        obj.put("createdAt", System.currentTimeMillis())
-        obj.put("dbBase64", Base64.encodeToString(bytes, Base64.NO_WRAP))
-        return obj.toString()
+        val buffer = java.io.ByteArrayOutputStream()
+        exportBackupTo(buffer)
+        return buffer.toString(Charsets.UTF_8.name())
+    }
+
+    /**
+     * Writes any photos embedded in a backup envelope back into the app's
+     * photos folder. File names are reduced to a plain basename (path
+     * traversal in a crafted backup cannot escape the folder), and corrupt
+     * entries are skipped. Returns how many photos were restored.
+     */
+    fun restoreBackupPhotos(payload: String): Int {
+        val trimmed = payload.trim()
+        if (!trimmed.startsWith("{")) return 0
+        val obj = runCatching { JSONObject(trimmed) }.getOrNull() ?: return 0
+        val photos = obj.optJSONObject("photos") ?: return 0
+        val dir = photoDir()
+        var count = 0
+        val keys = photos.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val safeName = File(key).name
+            if (safeName.isBlank() || safeName == "." || safeName == "..") continue
+            val bytes = runCatching { Base64.decode(photos.optString(key), Base64.NO_WRAP) }.getOrNull() ?: continue
+            runCatching { File(dir, safeName).writeBytes(bytes) }
+            count++
+        }
+        return count
     }
 
     private fun checkpoint() {

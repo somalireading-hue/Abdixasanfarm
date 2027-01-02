@@ -1,10 +1,15 @@
 # FarmLedger Database Schema (Room / SQLite)
 
-**Current version: 4.** v1 → v2 adds the `worker` and `salary_payment` tables
+**Current version: 5.** v1 → v2 adds the `worker` and `salary_payment` tables
 (`MIGRATION_1_2`); v2 → v3 adds `worker.leftEpochDay` (0 = still working) and
 the `worker_salary_rate` history table, backfilling one initial rate per
 worker (`MIGRATION_2_3`); v3 → v4 adds the `inventory_item` and
-`inventory_movement` tables (`MIGRATION_3_4`). All migrations are explicit —
+`inventory_movement` tables (`MIGRATION_3_4`); v4 → v5 adds
+`income.customerId` (saved-customer link, 0 = unlinked) and
+`income.invoiceId` (permanent `AHT-YYYY-NNNN` number) (`MIGRATION_4_5`).
+Invoice numbers are backfilled in date order and customer links resolved
+by exact name on first load after the migration (repository-level, so the
+migration itself only adds the two columns with defaults). All migrations are explicit —
 no destructive fallback, existing farm data is never touched.
 
 Database file: `farmledger.db` (Android app, on-device, offline).
@@ -37,8 +42,8 @@ numbers — summaries are always recomputed from records
 | `crop_cycle` | Crop per field: planting date, status, notes |
 | `harvest` | Harvest quantity/unit/date per cycle |
 | `expense` | Expense detail linked to exactly one `OPERATING_EXPENSE` tx; optional group/cycle links |
-| `income` | Sale detail: product, quantity/unit, unit price, total, **received**, category+key, customer, payment, optional movement/group/animal/cycle links. Outstanding = total − received (derived) |
-| `customer` / `supplier` | Remembered parties for fast entry |
+| `income` | Sale detail: product, quantity/unit, unit price, total, **received**, category+key, customer (name, kept in sync), saved-customer link, permanent invoice ID (`AHT-YYYY-NNNN`), payment, optional movement/group/animal/cycle links. Outstanding = total − received (derived) |
+| `customer` / `supplier` | Saved parties (name, phone, notes). Income rows link to customers by exact name (never fuzzy-merged); renaming a customer syncs the display name on linked incomes |
 | `loan` / `loan_payment` | Loans (principal, dates, interest) + repayments; each creates its ledger tx. Outstanding derived |
 | `payment_record` | Later customer payments against an income record (+ its own cash tx) |
 | `attachment` | Generic receipt/photo attachments by entity |
@@ -65,7 +70,7 @@ numbers — summaries are always recomputed from records
 ## Backup format
 
 Android export = the complete SQLite file (WAL-checkpointed), Base64-wrapped
-in a JSON envelope `{app:"FarmLedger", backupVersion:1, createdAt, dbBase64}`.
+in a JSON envelope `{app:"FarmLedger", backupVersion:2, createdAt, dbBase64, photos:{fileName:base64}}` (v2 embeds the app photos folder; v1 backups without `photos` still restore). Invoice-number counters live in `app_setting` inside the database file, so they travel with the backup and numbers are never reused after a restore.
 Restore validates the `SQLite format 3` header, closes Room, removes WAL
 sidecars, writes the file, and restarts the process so Room re-opens the
 restored database. The web version exports its full JSON state instead.

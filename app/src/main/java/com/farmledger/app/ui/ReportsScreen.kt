@@ -27,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -106,10 +107,10 @@ fun buildReport(key: String, data: AllData, repo: FarmRepository, from: Long?, t
         "income_report" -> {
             val incs = data.incomes.filter { inRange(it.epochDay, from, to) }
             val rows = incs.map { i ->
-                listOf(Dates.format(i.epochDay), i.categoryName, i.product, i.customer, mp(i.totalMinor), mp(i.amountReceivedMinor), mp(i.outstandingMinor))
+                listOf(i.invoiceId, Dates.format(i.epochDay), i.categoryName, i.product, i.customer, mp(i.totalMinor), mp(i.amountReceivedMinor), mp(i.outstandingMinor))
             }
             ReportData(key, "5. ${title("Farm income report")} ($periodLabel)",
-                listOf("Date", "Category", "Product", "Customer", "Total (${p.currencyCode})", "Received", "Outstanding"), rows,
+                listOf("Invoice ID", "Date", "Category", "Product", "Customer", "Total (${p.currencyCode})", "Received", "Outstanding"), rows,
                 "TOTAL INCOME: ${m(incs.sumOf { it.totalMinor }, p)} | RECEIVED: ${m(incs.sumOf { it.amountReceivedMinor }, p)} | OUTSTANDING: ${m(incs.sumOf { it.outstandingMinor }, p)}")
         }
         "livestock_sales_purchases" -> {
@@ -265,6 +266,8 @@ fun ReportsScreen(
         (Dates.parse(customFrom) ?: Dates.todayEpochDay()) to (Dates.parse(customTo) ?: Dates.todayEpochDay())
     } else Dates.presetRange(preset)
     val report = buildReport(selected, data, repo, range.first, range.second, strings)
+    // Click handlers always export the report currently on screen (same period filter).
+    val currentReport by rememberUpdatedState(report)
     val profile = data.profile
     val summary = FinanceCalculator.summarize(repo.toLedger(data), range.first, range.second)
 
@@ -356,33 +359,54 @@ fun ReportsScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 Button(onClick = {
                     scope.launch {
-                        val csv = Csv.build(
-                            listOf(report.title, "Farm: ${profile.name}", "Generated: ${Dates.format(Dates.todayEpochDay())}"),
-                            listOf(report.headers) + report.rows + listOf(report.totalLine.split(" | "))
-                        )
-                        val file = withContext(Dispatchers.IO) { Exporters.writeTextFile(context, "FarmLedger_${selected}.csv", csv) }
-                        Exporters.shareFile(context, file, "text/csv", "FarmLedger report")
+                        try {
+                            val csv = Csv.build(
+                                listOf(currentReport.title, "Farm: ${profile.name}", "Generated: ${Dates.format(Dates.todayEpochDay())}"),
+                                listOf(currentReport.headers) + currentReport.rows + listOf(currentReport.totalLine.split(" | "))
+                            )
+                            val file = withContext(Dispatchers.IO) { Exporters.writeTextFile(context, "FarmLedger_${selected}.csv", csv) }
+                            Exporters.shareFile(context, file, "text/csv", "FarmLedger report")
+                        } catch (e: Exception) {
+                            Toast.makeText(context, strings("export_failed"), Toast.LENGTH_LONG).show()
+                        }
                     }
                 }, modifier = Modifier.weight(1f)) { Text(strings("export_csv")) }
                 Button(onClick = {
                     scope.launch {
-                        val totalParts = if (report.totalLine.isBlank()) null else report.totalLine.split(" | ")
-                        val file = withContext(Dispatchers.IO) {
-                            Exporters.writePdfFile(context, "FarmLedger_${selected}.pdf", report.title, "${profile.name} · ${profile.currencyCode}", report.headers, report.rows, totalParts?.firstOrNull(), totalParts?.lastOrNull())
+                        try {
+                            val totalParts = if (currentReport.totalLine.isBlank()) null else currentReport.totalLine.split(" | ")
+                            val file = withContext(Dispatchers.IO) {
+                                Exporters.writePdfFile(context, "FarmLedger_${selected}.pdf", currentReport.title, "${profile.name} \u00b7 ${profile.currencyCode}", currentReport.headers, currentReport.rows, totalParts?.firstOrNull(), totalParts?.lastOrNull())
+                            }
+                            Exporters.openPdf(context, file, strings("no_pdf_app"))
+                        } catch (e: Exception) {
+                            Toast.makeText(context, strings("export_failed"), Toast.LENGTH_LONG).show()
                         }
-                        Exporters.shareFile(context, file, "application/pdf", "FarmLedger report")
                     }
                 }, modifier = Modifier.weight(1f)) { Text(strings("export_pdf")) }
+                OutlinedButton(onClick = {
+                    scope.launch {
+                        try {
+                            val totalParts = if (currentReport.totalLine.isBlank()) null else currentReport.totalLine.split(" | ")
+                            val file = withContext(Dispatchers.IO) {
+                                Exporters.writePdfFile(context, "FarmLedger_${selected}.pdf", currentReport.title, "${profile.name} \u00b7 ${profile.currencyCode}", currentReport.headers, currentReport.rows, totalParts?.firstOrNull(), totalParts?.lastOrNull())
+                            }
+                            Exporters.shareFile(context, file, "application/pdf", "FarmLedger report")
+                        } catch (e: Exception) {
+                            Toast.makeText(context, strings("export_failed"), Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }, modifier = Modifier.weight(1f)) { Text(strings("share_t")) }
             }
             Spacer(Modifier.height(8.dp))
             OutlinedButton(onClick = {
                 val text = buildString {
-                    append(report.title).append("\n")
-                    append(report.headers.joinToString(" | ")).append("\n")
-                    report.rows.forEach { append(it.joinToString(" | ")).append("\n") }
-                    if (report.totalLine.isNotBlank()) append("\n").append(report.totalLine)
+                    append(currentReport.title).append("\n")
+                    append(currentReport.headers.joinToString(" | ")).append("\n")
+                    currentReport.rows.forEach { append(it.joinToString(" | ")).append("\n") }
+                    if (currentReport.totalLine.isNotBlank()) append("\n").append(currentReport.totalLine)
                 }
-                Exporters.shareText(context, text, report.title)
+                Exporters.shareText(context, text, currentReport.title)
             }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Filled.Share, contentDescription = null); Spacer(Modifier.width(6.dp)); Text(strings("share_t")) }
             Spacer(Modifier.height(12.dp))
             Text(report.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)

@@ -27,6 +27,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -346,17 +347,17 @@ private fun GroupForm(
     speciesList: List<String>, onCancel: () -> Unit, onSaved: () -> Unit, onError: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    var name by remember(editing?.id) { mutableStateOf(editing?.name ?: "") }
-    var species by remember(editing?.id) { mutableStateOf(editing?.species ?: "Goat") }
-    var customSpecies by remember(editing?.id) { mutableStateOf("") }
-    var breed by remember(editing?.id) { mutableStateOf(editing?.breed ?: "") }
-    var location by remember(editing?.id) { mutableStateOf(editing?.location ?: "") }
-    var qty by remember(editing?.id) { mutableStateOf("") }
-    var purchaseTotal by remember(editing?.id) { mutableStateOf("") }
-    var dateText by remember(editing?.id) { mutableStateOf(Dates.format(editing?.createdAt?.let { Dates.todayEpochDay() } ?: Dates.todayEpochDay())) }
+    var name by rememberSaveable(editing?.id) { mutableStateOf(editing?.name ?: "") }
+    var species by rememberSaveable(editing?.id) { mutableStateOf(editing?.species ?: "Goat") }
+    var customSpecies by rememberSaveable(editing?.id) { mutableStateOf("") }
+    var breed by rememberSaveable(editing?.id) { mutableStateOf(editing?.breed ?: "") }
+    var location by rememberSaveable(editing?.id) { mutableStateOf(editing?.location ?: "") }
+    var qty by rememberSaveable(editing?.id) { mutableStateOf("") }
+    var purchaseTotal by rememberSaveable(editing?.id) { mutableStateOf("") }
+    var dateText by rememberSaveable(editing?.id) { mutableStateOf(Dates.format(editing?.createdAt?.let { Dates.todayEpochDay() } ?: Dates.todayEpochDay())) }
     var supplier by remember { mutableStateOf("") }
-    var perHead by remember(editing?.id) { mutableStateOf(editing?.let { if (it.estimatedValuePerHeadMinor == 0L) "" else Money.minorToPlain(it.estimatedValuePerHeadMinor) } ?: "") }
-    var notes by remember(editing?.id) { mutableStateOf(editing?.notes ?: "") }
+    var perHead by rememberSaveable(editing?.id) { mutableStateOf(editing?.let { if (it.estimatedValuePerHeadMinor == 0L) "" else Money.minorToPlain(it.estimatedValuePerHeadMinor) } ?: "") }
+    var notes by rememberSaveable(editing?.id) { mutableStateOf(editing?.notes ?: "") }
     var saving by remember { mutableStateOf(false) }
     val finalSpecies = if (species == "Other" && customSpecies.isNotBlank()) customSpecies.trim() else species
 
@@ -412,24 +413,24 @@ private fun AnimalForm(
     onCancel: () -> Unit, onSaved: () -> Unit, onError: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    var tag by remember(editing?.id) { mutableStateOf(editing?.tag ?: "") }
-    var species by remember(editing?.id) { mutableStateOf(editing?.species ?: "Goat") }
+    var tag by rememberSaveable(editing?.id) { mutableStateOf(editing?.tag ?: "") }
+    var species by rememberSaveable(editing?.id) { mutableStateOf(editing?.species ?: "Goat") }
     var customSpecies by remember { mutableStateOf("") }
-    var breed by remember(editing?.id) { mutableStateOf(editing?.breed ?: "") }
-    var sex by remember(editing?.id) { mutableStateOf(editing?.sex ?: strings("unknown")) }
-    var birthText by remember(editing?.id) { mutableStateOf(editing?.birthEpochDay?.let { Dates.format(it) } ?: "") }
-    var estAge by remember(editing?.id) { mutableStateOf(editing?.estimatedAge ?: "") }
-    var purchaseDate by remember(editing?.id) { mutableStateOf(Dates.format(editing?.purchaseEpochDay ?: Dates.todayEpochDay())) }
-    var purchasePrice by remember(editing?.id) { mutableStateOf(editing?.let { Money.minorToPlain(it.purchasePriceMinor) } ?: "") }
-    var currentValue by remember(editing?.id) { mutableStateOf(editing?.let { Money.minorToPlain(it.currentValueMinor) } ?: "") }
-    var weight by remember(editing?.id) { mutableStateOf(editing?.let { if (it.weightValue == 0.0) "" else it.weightValue.toString() } ?: "") }
-    var weightUnit by remember(editing?.id) { mutableStateOf(editing?.weightUnit ?: "kg") }
-    var groupId by remember(editing?.id) { mutableStateOf(editing?.groupId ?: 0L) }
-    var location by remember(editing?.id) { mutableStateOf(editing?.location ?: "") }
-    var health by remember(editing?.id) { mutableStateOf(editing?.healthStatus ?: strings("healthy")) }
-    var status by remember(editing?.id) { mutableStateOf(editing?.status ?: "ACTIVE") }
-    var photo by remember(editing?.id) { mutableStateOf(editing?.photoPath ?: "") }
-    var notes by remember(editing?.id) { mutableStateOf(editing?.notes ?: "") }
+    var breed by rememberSaveable(editing?.id) { mutableStateOf(editing?.breed ?: "") }
+    var sex by rememberSaveable(editing?.id) { mutableStateOf(editing?.sex ?: strings("unknown")) }
+    var birthText by rememberSaveable(editing?.id) { mutableStateOf(editing?.birthEpochDay?.let { Dates.format(it) } ?: "") }
+    var estAge by rememberSaveable(editing?.id) { mutableStateOf(editing?.estimatedAge ?: "") }
+    var purchaseDate by rememberSaveable(editing?.id) { mutableStateOf(Dates.format(editing?.purchaseEpochDay ?: Dates.todayEpochDay())) }
+    var purchasePrice by rememberSaveable(editing?.id) { mutableStateOf(editing?.let { Money.minorToPlain(it.purchasePriceMinor) } ?: "") }
+    var currentValue by rememberSaveable(editing?.id) { mutableStateOf(editing?.let { Money.minorToPlain(it.currentValueMinor) } ?: "") }
+    var weight by rememberSaveable(editing?.id) { mutableStateOf(editing?.let { if (it.weightValue == 0.0) "" else it.weightValue.toString() } ?: "") }
+    var weightUnit by rememberSaveable(editing?.id) { mutableStateOf(editing?.weightUnit ?: "kg") }
+    var groupId by rememberSaveable(editing?.id) { mutableStateOf(editing?.groupId ?: 0L) }
+    var location by rememberSaveable(editing?.id) { mutableStateOf(editing?.location ?: "") }
+    var health by rememberSaveable(editing?.id) { mutableStateOf(editing?.healthStatus ?: strings("healthy")) }
+    var status by rememberSaveable(editing?.id) { mutableStateOf(editing?.status ?: "ACTIVE") }
+    var photo by rememberSaveable(editing?.id) { mutableStateOf(editing?.photoPath ?: "") }
+    var notes by rememberSaveable(editing?.id) { mutableStateOf(editing?.notes ?: "") }
     var saving by remember { mutableStateOf(false) }
     val finalSpecies = if (species == "Other" && customSpecies.isNotBlank()) customSpecies.trim() else species
     val sexOptions = listOf(strings("male"), strings("female"), strings("unknown"))

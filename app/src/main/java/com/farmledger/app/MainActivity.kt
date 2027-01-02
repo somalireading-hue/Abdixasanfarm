@@ -80,6 +80,7 @@ import com.farmledger.app.R
 import com.farmledger.app.data.FarmRepository
 import com.farmledger.app.ui.BiometricUnlock
 import com.farmledger.app.ui.CropsScreen
+import com.farmledger.app.ui.CustomersScreen
 import com.farmledger.app.ui.DashboardScreen
 import com.farmledger.app.ui.ExpensesScreen
 import com.farmledger.app.ui.IncomeScreen
@@ -453,7 +454,8 @@ private fun FarmLedgerBody(
                                 "income" -> IncomeScreen(
                                     repo, strings, refreshKey, onChanged = { bump() },
                                     openFormRequest = pendingAction == "income",
-                                    onFormConsumed = { pendingAction = null }
+                                    onFormConsumed = { pendingAction = null },
+                                    onOpenCustomers = { tab = "more"; moreSub = "customers" }
                                 )
                                 else -> WorkersScreen(
                                     repo, strings, refreshKey, onChanged = { bump() },
@@ -487,6 +489,8 @@ private fun FarmLedgerBody(
                             Spacer(Modifier.height(12.dp))
                             MoreCard(Icons.Filled.Person, strings("workers"), strings("monthly_salary") + " · " + strings("paid_this_month")) { openWorkers() }
                             Spacer(Modifier.height(12.dp))
+                            MoreCard(Icons.Filled.Person, strings("customers"), strings("customers_subtitle")) { moreSub = "customers" }
+                            Spacer(Modifier.height(12.dp))
                             Spacer(Modifier.height(12.dp))
                             MoreCard(Icons.Filled.ShoppingCart, strings("inventory"), strings("inventory_subtitle")) { moreSub = "inventory" }
                             Spacer(Modifier.height(12.dp))
@@ -502,6 +506,8 @@ private fun FarmLedgerBody(
                                     ReportsScreen(repo, strings, refreshKey)
                                 } else if (moreSub == "inventory") {
                                     InventoryScreen(repo, strings, refreshKey, onChanged = { bump() })
+                                } else if (moreSub == "customers") {
+                                    CustomersScreen(repo, strings, refreshKey, onChanged = { bump() })
                                 } else {
                                     SettingsScreen(
                                         repo, strings, lang,

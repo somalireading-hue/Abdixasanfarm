@@ -30,6 +30,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -180,19 +181,19 @@ private fun ExpenseForm(
     onError: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    var categoryId by remember(editing?.id) { mutableStateOf(editing?.categoryId ?: (categories.firstOrNull()?.first ?: 0L)) }
-    var description by remember(editing?.id) { mutableStateOf(editing?.description ?: "") }
-    var amount by remember(editing?.id) { mutableStateOf(editing?.let { Money.minorToPlain(it.amountMinor) } ?: "") }
-    var dateText by remember(editing?.id) { mutableStateOf(Dates.format(editing?.epochDay ?: Dates.todayEpochDay())) }
-    var method by remember(editing?.id) { mutableStateOf(editing?.paymentMethod ?: "Cash") }
-    var supplier by remember(editing?.id) { mutableStateOf(editing?.supplier ?: "") }
-    var groupId by remember(editing?.id) { mutableStateOf(editing?.livestockGroupId ?: 0L) }
-    var cycleId by remember(editing?.id) { mutableStateOf(editing?.cropCycleId ?: 0L) }
-    var photo by remember(editing?.id) { mutableStateOf(editing?.receiptPath ?: "") }
-    var notes by remember(editing?.id) { mutableStateOf(editing?.notes ?: "") }
+    var categoryId by rememberSaveable(editing?.id) { mutableStateOf(editing?.categoryId ?: (categories.firstOrNull()?.first ?: 0L)) }
+    var description by rememberSaveable(editing?.id) { mutableStateOf(editing?.description ?: "") }
+    var amount by rememberSaveable(editing?.id) { mutableStateOf(editing?.let { Money.minorToPlain(it.amountMinor) } ?: "") }
+    var dateText by rememberSaveable(editing?.id) { mutableStateOf(Dates.format(editing?.epochDay ?: Dates.todayEpochDay())) }
+    var method by rememberSaveable(editing?.id) { mutableStateOf(editing?.paymentMethod ?: "Cash") }
+    var supplier by rememberSaveable(editing?.id) { mutableStateOf(editing?.supplier ?: "") }
+    var groupId by rememberSaveable(editing?.id) { mutableStateOf(editing?.livestockGroupId ?: 0L) }
+    var cycleId by rememberSaveable(editing?.id) { mutableStateOf(editing?.cropCycleId ?: 0L) }
+    var photo by rememberSaveable(editing?.id) { mutableStateOf(editing?.receiptPath ?: "") }
+    var notes by rememberSaveable(editing?.id) { mutableStateOf(editing?.notes ?: "") }
     var invRows by remember(editing?.id) { mutableStateOf<List<ExpenseInvRow>>(emptyList()) }
-    var addToInv by remember(editing?.id) { mutableStateOf(false) }
-    var step by remember(editing?.id) { mutableStateOf(1) }
+    var addToInv by rememberSaveable(editing?.id) { mutableStateOf(false) }
+    var step by rememberSaveable(editing?.id) { mutableStateOf(1) }
     var newCategory by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     val selectedCat = categories.firstOrNull { it.first == categoryId }?.second ?: ""

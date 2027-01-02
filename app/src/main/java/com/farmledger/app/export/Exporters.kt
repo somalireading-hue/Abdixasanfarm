@@ -1,5 +1,6 @@
 package com.farmledger.app.export
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -94,6 +95,47 @@ object Exporters {
             return if (t.isEmpty()) "\u2026" else t + "\u2026"
         }
 
+        /**
+         * Word-wraps [text] to lines that fit [maxW] (long words are broken
+         * by character). With [maxLines] the result is capped and the last
+         * kept line ends with an ellipsis, so nothing is silently cut off
+         * mid-heading like "Categ...".
+         */
+        fun wrapText(text: String, paint: Paint, maxW: Float, maxLines: Int = Int.MAX_VALUE): List<String> {
+            if (text.isEmpty()) return listOf("")
+            val limit = maxW.coerceAtLeast(8f)
+            val lines = mutableListOf<String>()
+            var line = ""
+            fun flush() {
+                if (line.isNotEmpty()) { lines.add(line); line = "" }
+            }
+            for (word0 in text.split(" ")) {
+                var word = word0
+                while (word.isNotEmpty() && paint.measureText(word) > limit) {
+                    var cut = word.length
+                    while (cut > 1 && paint.measureText(word.substring(0, cut)) > limit) cut--
+                    if (line.isNotEmpty()) flush()
+                    lines.add(word.substring(0, cut))
+                    word = word.substring(cut)
+                    if (lines.size >= maxLines) break
+                }
+                if (lines.size >= maxLines) break
+                if (word.isEmpty()) continue
+                if (line.isEmpty()) line = word
+                else if (paint.measureText("$line $word") <= limit) line = "$line $word"
+                else { flush(); line = word }
+            }
+            if (line.isNotEmpty() || lines.isEmpty()) lines.add(line)
+            if (lines.size > maxLines) {
+                val kept = lines.take(maxLines).toMutableList()
+                var last = kept[maxLines - 1].trimEnd() + "\u2026"
+                while (last.length > 1 && paint.measureText(last) > limit) last = last.dropLast(2) + "\u2026"
+                kept[maxLines - 1] = last
+                return kept
+            }
+            return lines
+        }
+
         val todayStr = SimpleDateFormat("dd.MM.yyyy", Locale.US).format(Date())
         val numRegex = Regex("-?\\d+(\\.\\d+)?")
 
@@ -117,6 +159,15 @@ object Exporters {
             if (flexSum > 0f) {
                 for (i in 0 until colCount) if (colWidths[i] > 34f) colWidths[i] = colWidths[i] / flexSum * rest
             }
+            // Widen columns whose heading needs more room (e.g. "Category",
+            // "Customer"), then renormalise so the table stays contentW wide.
+            val boostCap = contentW / colCount * 1.7f
+            for (i in 0 until colCount) {
+                val need = (headerPaint.measureText(headers.getOrElse(i) { "" }) + 14f).coerceAtMost(boostCap)
+                if (colWidths[i] < need) colWidths[i] = need
+            }
+            val totalW = colWidths.sum().coerceAtLeast(1f)
+            for (i in 0 until colCount) colWidths[i] = colWidths[i] / totalW * contentW
         }
         val colX = FloatArray(colCount)
         run {
@@ -138,12 +189,22 @@ object Exporters {
         }
 
         fun drawTableHeaderRow(cv: Canvas, y: Float): Float {
-            val h = 22f
+            // Headings wrap onto up to 3 lines instead of being cut off.
+            val wrapped = (0 until colCount).map { i ->
+                wrapText(headers.getOrElse(i) { "" }, headerPaint, colWidths[i] - 10f, maxLines = 3)
+            }
+            val lines = wrapped.maxOfOrNull { it.size }?.coerceAtLeast(1) ?: 1
+            val lineH = 12.5f
+            val h = lines * lineH + 10f
             fillPaint.color = greenBox
             cv.drawRect(margin, y, right, y + h, fillPaint)
             for (i in 0 until colCount) {
-                val txt = fit(headers.getOrElse(i) { "" }, headerPaint, colWidths[i] - 8f)
-                cv.drawText(txt, colX[i] + colWidths[i] / 2f, y + h / 2f + 3.7f, headerPaint)
+                val cellLines = wrapped[i]
+                var baseline = y + (h - cellLines.size * lineH) / 2f + lineH * 0.78f
+                for (txt in cellLines) {
+                    cv.drawText(txt, colX[i] + colWidths[i] / 2f, baseline, headerPaint)
+                    baseline += lineH
+                }
                 cv.drawRect(colX[i], y, colX[i] + colWidths[i], y + h, borderPaint)
             }
             return y + h
@@ -215,19 +276,29 @@ object Exporters {
         val dataRows: List<List<String>> = if (rows.isEmpty()) listOf(listOf("No records")) else rows
         var rowIndex = 0
         for (row in dataRows) {
-            val h = 20f
+            // Cells wrap (up to 3 lines) with a taller row instead of truncation.
+            val wrappedCells = (0 until colCount).map { i ->
+                val raw = row.getOrElse(i) { "" }
+                val paint = if (numRegex.matches(raw.trim())) cellPaintR else cellPaint
+                paint to wrapText(raw, paint, colWidths[i] - 12f, maxLines = 3)
+            }
+            val lines = wrappedCells.maxOfOrNull { it.second.size }?.coerceAtLeast(1) ?: 1
+            val lineH = 13f
+            val h = maxOf(20f, lines * lineH + 8f)
             if (y + h > bottomLimit) y = newPage(withTableHeader = true)
             if (rowIndex % 2 == 1) {
                 fillPaint.color = lightRow
                 canvas.drawRect(margin, y, right, y + h, fillPaint)
             }
             for (i in 0 until colCount) {
-                val raw = row.getOrElse(i) { "" }
-                val isNum = numRegex.matches(raw.trim())
-                val paint = if (isNum) cellPaintR else cellPaint
-                val txt = fit(raw, paint, colWidths[i] - 12f)
-                val tx = if (isNum) colX[i] + colWidths[i] - 6f else colX[i] + 6f
-                canvas.drawText(txt, tx, y + h / 2f + 3.5f, paint)
+                val (paint, cellLines) = wrappedCells[i]
+                val isNum = paint == cellPaintR
+                var baseline = y + (h - cellLines.size * lineH) / 2f + lineH * 0.78f
+                for (txt in cellLines) {
+                    val tx = if (isNum) colX[i] + colWidths[i] - 6f - paint.measureText(txt) else colX[i] + 6f
+                    canvas.drawText(txt, tx, baseline, paint)
+                    baseline += lineH
+                }
                 canvas.drawRect(colX[i], y, colX[i] + colWidths[i], y + h, borderPaint)
             }
             y += h
@@ -259,16 +330,26 @@ object Exporters {
             "Account: BORD8292" to false
         )
         val payHeight = 24f + payLines.size * 20f + 10f
-        if (y + payHeight > bottomLimit) y = newPage(withTableHeader = false)
-        canvas.drawText("PAYMENT INFORMATION", margin, y + 14f, textPaint(12f, greenDark, bold = true))
-        y += 24f
+        // Payment Information always sits at the bottom of the LAST page,
+        // just above the footer. If the table/total already reaches that
+        // area, move to a fresh last page so nothing overlaps the table.
+        val footerTop = pageHeight - 52f
+        var payTop = footerTop - payHeight - 14f
+        if (y + 10f > payTop) {
+            y = newPage(withTableHeader = false)
+            payTop = footerTop - payHeight - 14f
+            if (payTop < y) payTop = y
+        }
+        var py = payTop
+        canvas.drawText("PAYMENT INFORMATION", margin, py + 14f, textPaint(12f, greenDark, bold = true))
+        py += 24f
         for ((text, bold) in payLines) {
             fillPaint.color = lightRow
-            canvas.drawRect(margin, y, right, y + 20f, fillPaint)
-            canvas.drawRect(margin, y, right, y + 20f, borderPaint)
+            canvas.drawRect(margin, py, right, py + 20f, fillPaint)
+            canvas.drawRect(margin, py, right, py + 20f, borderPaint)
             val p = textPaint(10.5f, if (bold) greenDark else ink, bold = bold)
-            canvas.drawText(fit(text, p, contentW - 16f), margin + 8f, y + 14f, p)
-            y += 20f
+            canvas.drawText(fit(text, p, contentW - 16f), margin + 8f, py + 14f, p)
+            py += 20f
         }
 
         drawFooter(canvas)
@@ -382,6 +463,26 @@ object Exporters {
         .replace(">", "&gt;")
         .replace("\"", "&quot;")
         .replace("'", "&apos;")
+
+    /**
+     * Opens [file] directly in the user's PDF viewer (ACTION_VIEW with a
+     * FileProvider content URI + read permission). When no PDF app can
+     * handle it, shows [noViewerMessage] instead of crashing.
+     */
+    fun openPdf(context: Context, file: File, noViewerMessage: String = "No PDF viewer app found. Install a PDF reader or use Share to send the file.") {
+        try {
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/pdf")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+            Toast.makeText(context, noViewerMessage, Toast.LENGTH_LONG).show()
+        } catch (e: Exception) {
+            Toast.makeText(context, noViewerMessage, Toast.LENGTH_LONG).show()
+        }
+    }
 
     fun shareFile(context: Context, file: File, mimeType: String, chooserTitle: String = "Share") {
         try {

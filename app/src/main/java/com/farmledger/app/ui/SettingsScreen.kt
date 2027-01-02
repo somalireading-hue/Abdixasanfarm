@@ -136,7 +136,12 @@ fun SettingsScreen(
                     }
                     val dbBytes = withContext(Dispatchers.IO) {
                         val asText = runCatching { String(bytes, Charsets.UTF_8) }.getOrDefault("")
-                        if (asText.trim().startsWith("{")) repo.decodeBackupBytes(asText) else bytes
+                        if (asText.trim().startsWith("{")) {
+                            // Restore embedded receipt photos too (best effort:
+                            // a broken photo entry must not lose the database).
+                            runCatching { repo.restoreBackupPhotos(asText) }
+                            repo.decodeBackupBytes(asText)
+                        } else bytes
                     }
                     withContext(Dispatchers.IO) {
                         repo.closeDatabaseForRestore()

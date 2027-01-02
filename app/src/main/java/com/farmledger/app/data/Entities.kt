@@ -259,7 +259,13 @@ data class IncomeEntity(
     val livestockMovementId: Long = 0L,
     val livestockGroupId: Long = 0L,
     val livestockAnimalId: Long = 0L,
-    val cropCycleId: Long = 0L
+    val cropCycleId: Long = 0L,
+    // Saved customer (0 = none / not linked yet). The free-text [customer]
+    // name is kept in sync for display, search and old backups.
+    @ColumnInfo(defaultValue = "0") val customerId: Long = 0L,
+    // Permanent printable invoice number, e.g. AHT-2027-0001. Assigned once
+    // (never reused, survives edits and deletions of other records).
+    @ColumnInfo(defaultValue = "") val invoiceId: String = ""
 ) {
     val outstandingMinor: Long get() = (totalMinor - amountReceivedMinor).coerceAtLeast(0L)
 }

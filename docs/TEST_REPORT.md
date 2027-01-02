@@ -183,6 +183,43 @@ this repository by CI on every push.
   `RepositoryRoomTest.seedBatch2AddsDecemberExpensesOnce` (totals,
   exclusion of $960, cash effect, idempotency).
 
+## Phase 10 additions (customers, invoice IDs, PDF open/layout, photo crash fix)
+
+- DB v5 (`MIGRATION_4_5`): `income.customerId` + `income.invoiceId`.
+  Invoice numbers `AHT-YYYY-NNNN` are assigned per year, never reused
+  (high-water counter in app settings, part of the backup), preserved on
+  edit, shown/searchable on the Income screen and in PDF/Excel/Reports.
+  Existing incomes are backfilled in date order on first load.
+- Customers: saved (name/phone/notes), editable, pickable in the Income
+  form; existing incomes are linked by exact name only (trimmed,
+  case-insensitive, single-spaced) — similar names are never merged.
+  Customers page (More -> Customers, also from Income) shows per-customer
+  invoices (ID, date, items, total, paid, still owed), payment history,
+  total owed, record-payment, and a statement PDF (open or share).
+- PDF: tapping PDF now opens the file directly in a PDF viewer
+  (ACTION_VIEW + FileProvider URI + read permission; clear message when
+  no viewer exists) with a separate Share button. Headings/cells wrap
+  instead of truncating; Payment Information is pinned to the bottom of
+  the last page above the footer and can never overlap the table.
+- Export consistency: Income uses one shared `filterIncomes` rule for
+  screen and export; export buttons read the latest composed rows
+  (`rememberUpdatedState`), including the Reports PDF/CSV/share actions.
+- Photo crash fix: the preview used to decode the full-resolution camera
+  image (`BitmapFactory.decodeFile`) on the main thread — an out-of-memory
+  crash on large photos. `PhotoField` (used by every photo form) now
+  copies a resized JPEG (max 1600px, EXIF rotation applied) into app
+  storage on a background thread, previews a down-sampled bitmap, shows
+  an inline error instead of crashing, and form fields are saveable so
+  typed data survives process death. Backups (v2 envelope) now embed the
+  photos folder and restore it safely (basename-sanitised).
+- Tests: `invoiceIdsArePermanentPerYearAndNeverReused`,
+  `existingIncomesAreBackfilledAndLinkedByExactCustomerNameOnly`,
+  `customerCrudPaymentAndRenameKeepInvoicesLinked`,
+  `backupEnvelopeIncludesAndRestoresPhotosSafely`,
+  `CustomersAndExportTest` (filter rule, exact-name grouping, sample-size
+  maths). Large-photo handling can only be fully exercised on a real
+  phone (no device/emulator in CI).
+
 ## Known limitations (documented, not hidden)
 
 - The APK is a **debug-signed** build (personal use). For Google Play or a

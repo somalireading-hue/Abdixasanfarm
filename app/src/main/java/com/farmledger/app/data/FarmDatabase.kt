@@ -38,7 +38,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         InventoryItemEntity::class,
         InventoryMovementEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class FarmDatabase : RoomDatabase() {
@@ -136,6 +136,20 @@ abstract class FarmDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v4 -> v5 (customers + invoice IDs): adds income.customerId (saved
+         * customer link, 0 = unlinked) and income.invoiceId (permanent
+         * AHT-YYYY-NNNN number, blank until the repository backfills it).
+         * Existing rows keep all data; invoice numbers and customer links
+         * are filled in by FarmRepository on first load.
+         */
+        val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `income` ADD COLUMN `customerId` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `income` ADD COLUMN `invoiceId` TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         @Volatile
         private var instance: FarmDatabase? = null
 
@@ -150,7 +164,7 @@ abstract class FarmDatabase : RoomDatabase() {
                     FarmDatabase::class.java,
                     "farmledger.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     // NOTE: no destructive migration fallback — schema changes ship
                     // with explicit migrations so farm history is never wiped.
                     .addCallback(object : Callback() {

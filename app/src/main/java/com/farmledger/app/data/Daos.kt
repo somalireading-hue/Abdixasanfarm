@@ -348,6 +348,9 @@ interface CustomerDao {
     @Query("SELECT * FROM customer ORDER BY name")
     suspend fun all(): List<CustomerEntity>
 
+    @Query("SELECT * FROM customer WHERE id = :id")
+    suspend fun byId(id: Long): CustomerEntity?
+
     @Insert
     suspend fun insert(customer: CustomerEntity): Long
 

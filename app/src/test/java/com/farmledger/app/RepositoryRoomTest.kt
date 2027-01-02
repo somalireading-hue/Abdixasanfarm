@@ -20,6 +20,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.ByteArrayOutputStream
+import java.io.File
 
 /**
  * Scenario 6 covered at the database layer: records saved to the real Room
@@ -338,7 +340,131 @@ class RepositoryRoomTest {
         data = repo.loadAll()
         assertEquals(10, data.expenses.size)
     }
-}
+
+    @Test
+    fun invoiceIdsArePermanentPerYearAndNeverReused() = runBlocking {
+        fun day(y: Int, m: Int, d: Int) = java.time.LocalDate.of(y, m, d).toEpochDay()
+        suspend fun addSale(d: Long) = repo.addIncome(
+            categoryId = 0L, product = "Goats", quantity = 1.0, unit = "animals", unitPriceMinor = 0L,
+            totalMinor = 10_000L, amountReceivedMinor = 5_000L, epochDay = d,
+            customer = "Asha", paymentMethod = "Cash", receiptPath = "", notes = ""
+        )
+        val a = addSale(day(2026, 12, 1))
+        val b = addSale(day(2026, 12, 2))
+        val c = addSale(day(2027, 1, 2))
+        var data = repo.loadAll()
+        val byId = data.incomes.associateBy { it.id }
+        assertEquals("AHT-2026-0001", byId[a]?.invoiceId)
+        assertEquals("AHT-2026-0002", byId[b]?.invoiceId)
+        assertEquals("AHT-2027-0001", byId[c]?.invoiceId)
+
+        // Deleting an invoice must never free its number for reuse.
+        repo.deleteIncome(a)
+        val d = addSale(day(2026, 12, 3))
+        data = repo.loadAll()
+        assertEquals("AHT-2026-0003", data.incomes.first { it.id == d }.invoiceId)
+
+        // Editing the date (even into another year) keeps the permanent ID.
+        val created2027 = data.incomes.first { it.id == c }
+        repo.updateIncome(created2027.copy(epochDay = day(2026, 12, 4)))
+        data = repo.loadAll()
+        assertEquals("AHT-2027-0001", data.incomes.first { it.id == c }.invoiceId)
+    }
+
+    @Test
+    fun existingIncomesAreBackfilledAndLinkedByExactCustomerNameOnly() = runBlocking {
+        fun day(y: Int, m: Int, d: Int) = java.time.LocalDate.of(y, m, d).toEpochDay()
+        // Simulate pre-v5 rows: no invoice number, no customer link, typed names.
+        db.incomeDao().insert(
+            com.farmledger.app.data.IncomeEntity(
+                product = "Eggs", totalMinor = 1_000L, amountReceivedMinor = 400L,
+                epochDay = day(2026, 12, 5), customer = "  Abdirahman   Kamal "
+            )
+        )
+        db.incomeDao().insert(
+            com.farmledger.app.data.IncomeEntity(
+                product = "Milk", totalMinor = 2_000L, amountReceivedMinor = 2_000L,
+                epochDay = day(2026, 12, 6), customer = "abdirahman kamal"
+            )
+        )
+        db.incomeDao().insert(
+            com.farmledger.app.data.IncomeEntity(
+                product = "Meat", totalMinor = 3_000L, amountReceivedMinor = 0L,
+                epochDay = day(2026, 12, 7), customer = "Abdirahman K."
+            )
+        )
+        val data = repo.loadAll()
+        val byDate = data.incomes.sortedBy { it.epochDay }
+        assertEquals(listOf("AHT-2026-0001", "AHT-2026-0002", "AHT-2026-0003"), byDate.map { it.invoiceId })
+        // Same name (exact, ignoring case/spacing) links to one customer;
+        // the similar-but-different name is NOT merged into it.
+        assertTrue(byDate[0].customerId > 0L)
+        assertEquals(byDate[0].customerId, byDate[1].customerId)
+        assertTrue(byDate[2].customerId > 0L && byDate[2].customerId != byDate[0].customerId)
+        assertEquals(2, data.customers.size)
+        // Backfill is idempotent.
+        val again = repo.loadAll()
+        assertEquals(2, again.customers.size)
+        assertEquals(byDate.map { it.invoiceId }, again.incomes.sortedBy { it.epochDay }.map { it.invoiceId })
+    }
+
+    @Test
+    fun customerCrudPaymentAndRenameKeepInvoicesLinked() = runBlocking {
+        val custId = repo.addCustomer("Faadumo Ali", "0634000000", "Neighbour shop")
+        val incomeId = repo.addIncome(
+            categoryId = 0L, product = "Eggs", quantity = 2.0, unit = "dozen", unitPriceMinor = 0L,
+            totalMinor = 10_000L, amountReceivedMinor = 4_000L,
+            epochDay = java.time.LocalDate.of(2026, 12, 28).toEpochDay(),
+            customer = "Faadumo Ali", paymentMethod = "Cash", receiptPath = "", notes = "",
+            customerId = custId
+        )
+        repo.addCustomerPayment(incomeId, 4_000L, java.time.LocalDate.of(2027, 1, 1).toEpochDay(), "Cash", "")
+        var data = repo.loadAll()
+        val income = data.incomes.single { it.id == incomeId }
+        assertEquals(custId, income.customerId)
+        assertEquals(8_000L, income.amountReceivedMinor)
+        assertEquals(2_000L, income.outstandingMinor)
+        assertEquals(1, data.payments.size)
+        assertEquals(4_000L, data.payments.single().amountMinor)
+        assertEquals("0634000000", data.customers.single { it.id == custId }.phone)
+
+        repo.updateCustomer(data.customers.single { it.id == custId }.copy(name = "Faadumo A. Cali"))
+        data = repo.loadAll()
+        assertEquals("Faadumo A. Cali", data.incomes.single { it.id == incomeId }.customer)
+        assertEquals(custId, data.incomes.single { it.id == incomeId }.customerId)
+    }
+
+    @Test
+    fun backupEnvelopeIncludesAndRestoresPhotosSafely() = runBlocking {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        val dbFile = context.getDatabasePath("farmledger.db")
+        dbFile.parentFile?.mkdirs()
+        val dbBytes = "SQLite format 3\u0000dummy".toByteArray(Charsets.UTF_8)
+        dbFile.writeBytes(dbBytes)
+        val photosDir = File(context.filesDir, "photos").apply { mkdirs() }
+        val photo = File(photosDir, "photo_backup_test.jpg")
+        val photoBytes = byteArrayOf(1, 2, 3, 4, 5, 6, 7)
+        photo.writeBytes(photoBytes)
+
+        val out = ByteArrayOutputStream()
+        repo.exportBackupTo(out)
+        val payload = out.toString(Charsets.UTF_8.name())
+        assertTrue(payload.contains("\"backupVersion\":2"))
+        assertTrue(payload.contains("photo_backup_test.jpg"))
+        assertTrue(repo.decodeBackupBytes(payload).contentEquals(dbBytes))
+
+        photo.delete()
+        val restored = repo.restoreBackupPhotos(payload)
+        assertTrue(restored >= 1)
+        assertTrue(File(photosDir, "photo_backup_test.jpg").readBytes().contentEquals(photoBytes))
+
+        // Path traversal in a crafted backup must stay inside the photos folder.
+        val crafted = "{\"app\":\"FarmLedger\",\"backupVersion\":2,\"createdAt\":0,\"dbBase64\":\"\",\"photos\":{\"../evil_backup_test.jpg\":\"AAEC\"}}"
+        assertEquals(1, repo.restoreBackupPhotos(crafted))
+        assertTrue(File(photosDir, "evil_backup_test.jpg").exists())
+        assertTrue(!File(context.filesDir, "evil_backup_test.jpg").exists())
+    }
+
 
 
 

@@ -27,6 +27,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -35,12 +36,28 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.farmledger.app.data.FarmRepository
+import com.farmledger.app.data.CustomerEntity
 import com.farmledger.app.data.IncomeEntity
 import com.farmledger.app.domain.Dates
 import com.farmledger.app.domain.Money
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/**
+ * The single income filter used by BOTH the on-screen list (and its
+ * totals) and the PDF/Excel export, so an export always contains exactly
+ * the records shown with the same date range. Search also matches the
+ * permanent invoice ID (e.g. AHT-2027-0001).
+ */
+fun filterIncomes(incomes: List<IncomeEntity>, from: Long?, to: Long?, search: String): List<IncomeEntity> {
+    val query = search.trim()
+    return incomes.filter { inc ->
+        (from == null || inc.epochDay >= from) && (to == null || inc.epochDay <= to) &&
+            (query.isBlank() || inc.product.contains(query, true) || inc.customer.contains(query, true) ||
+                inc.categoryName.contains(query, true) || inc.invoiceId.contains(query, true))
+    }
+}
 
 @Composable
 fun IncomeScreen(
@@ -49,7 +66,8 @@ fun IncomeScreen(
     refreshKey: Int,
     onChanged: () -> Unit,
     openFormRequest: Boolean,
-    onFormConsumed: () -> Unit
+    onFormConsumed: () -> Unit,
+    onOpenCustomers: () -> Unit = {}
 ) {
     val data = rememberAllData(repo, refreshKey)
     val scope = rememberCoroutineScope()
@@ -75,10 +93,8 @@ fun IncomeScreen(
         (Dates.parse(customFrom) ?: Dates.todayEpochDay()) to (Dates.parse(customTo) ?: Dates.todayEpochDay())
     } else Dates.presetRange(preset)
     fun inRange(day: Long) = (range.first == null || day >= range.first!!) && (range.second == null || day <= range.second!!)
-    val periodIncomes = data.incomes.filter { inRange(it.epochDay) }
-    val filtered = periodIncomes.filter {
-        search.isBlank() || it.product.contains(search, true) || it.customer.contains(search, true) || it.categoryName.contains(search, true)
-    }
+    val periodIncomes = filterIncomes(data.incomes, range.first, range.second, "")
+    val filtered = filterIncomes(data.incomes, range.first, range.second, search)
     val totalSales = periodIncomes.sumOf { it.totalMinor }
     val totalReceived = periodIncomes.sumOf { it.amountReceivedMinor }
     val outstandingAll = data.incomes.sumOf { it.outstandingMinor }
@@ -95,6 +111,8 @@ fun IncomeScreen(
                 }
             }
             ErrorBanner(error)
+            Spacer(Modifier.height(6.dp))
+            OutlinedButton(onClick = onOpenCustomers, modifier = Modifier.fillMaxWidth()) { Text(strings("customers")) }
             Spacer(Modifier.height(8.dp))
             PeriodSelector(strings, preset, { preset = it }, customFrom, { customFrom = it }, customTo, { customTo = it })
             Spacer(Modifier.height(8.dp))
@@ -113,8 +131,8 @@ fun IncomeScreen(
         item {
             ExportButtonsRow(
                 strings, strings("income"), profile.name, "FarmLedger_Income",
-                headers = listOf(strings("date"), strings("product_sold"), strings("category"), strings("customer"), strings("quantity"), strings("total"), strings("received_amt"), strings("still_outstanding"), strings("payment_method")),
-                rows = filtered.map { listOf(Dates.format(it.epochDay), it.product, it.categoryName, it.customer, "${if (it.quantity == it.quantity.toLong().toDouble()) it.quantity.toLong().toString() else it.quantity.toString()} ${it.unit}", Money.minorToPlain(it.totalMinor), Money.minorToPlain(it.amountReceivedMinor), Money.minorToPlain(it.outstandingMinor), it.paymentMethod) },
+                headers = listOf(strings("invoice_id"), strings("date"), strings("product_sold"), strings("category"), strings("customer"), strings("quantity"), strings("total"), strings("received_amt"), strings("still_outstanding"), strings("payment_method")),
+                rows = filtered.map { listOf(it.invoiceId, Dates.format(it.epochDay), it.product, it.categoryName, it.customer, "${if (it.quantity == it.quantity.toLong().toDouble()) it.quantity.toLong().toString() else it.quantity.toString()} ${it.unit}", Money.minorToPlain(it.totalMinor), Money.minorToPlain(it.amountReceivedMinor), Money.minorToPlain(it.outstandingMinor), it.paymentMethod) },
                 totalLabel = strings("total"),
                 totalText = moneyText(filtered.sumOf { it.totalMinor }, profile)
             )
@@ -127,6 +145,9 @@ fun IncomeScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(inc.product.ifBlank { inc.categoryName }, fontWeight = FontWeight.Bold)
+                            if (inc.invoiceId.isNotBlank()) {
+                                Text("${strings("invoice_id")}: ${inc.invoiceId}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                             Text("${inc.categoryName} · ${Dates.format(inc.epochDay)}" + if (inc.customer.isNotBlank()) " · ${inc.customer}" else "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text("${strings("received_amt")}: ${moneyText(inc.amountReceivedMinor, profile)}", style = MaterialTheme.typography.bodySmall)
                             if (inc.outstandingMinor > 0) {
@@ -152,6 +173,7 @@ fun IncomeScreen(
         FormBottomSheet(onDismiss = { showForm = false; editing = null }) {
             IncomeForm(
                 repo = repo, strings = strings,
+                customers = data.customers,
                 categories = incCategories.map { it.id to it.name },
                 groups = data.groups.map { it.id to "${it.name} (${it.species})" },
                 cycles = data.cycles.map { it.id to it.cropName },
@@ -194,7 +216,7 @@ fun IncomeScreen(
 }
 
 @Composable
-private fun CustomerPaymentDialog(
+fun CustomerPaymentDialog(
     strings: UiStrings,
     profile: com.farmledger.app.data.FarmProfileEntity,
     income: IncomeEntity,
@@ -225,6 +247,7 @@ private fun CustomerPaymentDialog(
 private fun IncomeForm(
     repo: FarmRepository,
     strings: UiStrings,
+    customers: List<CustomerEntity> = emptyList(),
     categories: List<Pair<Long, String>>,
     groups: List<Pair<Long, String>>,
     cycles: List<Pair<Long, String>>,
@@ -234,20 +257,21 @@ private fun IncomeForm(
     onError: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    var categoryId by remember(editing?.id) { mutableStateOf(editing?.categoryId ?: (categories.firstOrNull()?.first ?: 0L)) }
-    var product by remember(editing?.id) { mutableStateOf(editing?.product ?: "") }
-    var quantity by remember(editing?.id) { mutableStateOf(editing?.let { if (it.quantity == 0.0) "" else it.quantity.toString() } ?: "") }
-    var unit by remember(editing?.id) { mutableStateOf(editing?.unit ?: "kg") }
-    var unitPrice by remember(editing?.id) { mutableStateOf(editing?.let { if (it.unitPriceMinor == 0L) "" else Money.minorToPlain(it.unitPriceMinor) } ?: "") }
-    var total by remember(editing?.id) { mutableStateOf(editing?.let { Money.minorToPlain(it.totalMinor) } ?: "") }
-    var received by remember(editing?.id) { mutableStateOf(editing?.let { Money.minorToPlain(it.amountReceivedMinor) } ?: "") }
-    var dateText by remember(editing?.id) { mutableStateOf(Dates.format(editing?.epochDay ?: Dates.todayEpochDay())) }
-    var customer by remember(editing?.id) { mutableStateOf(editing?.customer ?: "") }
-    var method by remember(editing?.id) { mutableStateOf(editing?.paymentMethod ?: "Cash") }
-    var groupId by remember(editing?.id) { mutableStateOf(editing?.livestockGroupId ?: 0L) }
-    var cycleId by remember(editing?.id) { mutableStateOf(editing?.cropCycleId ?: 0L) }
-    var photo by remember(editing?.id) { mutableStateOf(editing?.receiptPath ?: "") }
-    var notes by remember(editing?.id) { mutableStateOf(editing?.notes ?: "") }
+    var categoryId by rememberSaveable(editing?.id) { mutableStateOf(editing?.categoryId ?: (categories.firstOrNull()?.first ?: 0L)) }
+    var product by rememberSaveable(editing?.id) { mutableStateOf(editing?.product ?: "") }
+    var quantity by rememberSaveable(editing?.id) { mutableStateOf(editing?.let { if (it.quantity == 0.0) "" else it.quantity.toString() } ?: "") }
+    var unit by rememberSaveable(editing?.id) { mutableStateOf(editing?.unit ?: "kg") }
+    var unitPrice by rememberSaveable(editing?.id) { mutableStateOf(editing?.let { if (it.unitPriceMinor == 0L) "" else Money.minorToPlain(it.unitPriceMinor) } ?: "") }
+    var total by rememberSaveable(editing?.id) { mutableStateOf(editing?.let { Money.minorToPlain(it.totalMinor) } ?: "") }
+    var received by rememberSaveable(editing?.id) { mutableStateOf(editing?.let { Money.minorToPlain(it.amountReceivedMinor) } ?: "") }
+    var dateText by rememberSaveable(editing?.id) { mutableStateOf(Dates.format(editing?.epochDay ?: Dates.todayEpochDay())) }
+    var customer by rememberSaveable(editing?.id) { mutableStateOf(editing?.customer ?: "") }
+    var customerId by rememberSaveable(editing?.id) { mutableStateOf(editing?.customerId ?: 0L) }
+    var method by rememberSaveable(editing?.id) { mutableStateOf(editing?.paymentMethod ?: "Cash") }
+    var groupId by rememberSaveable(editing?.id) { mutableStateOf(editing?.livestockGroupId ?: 0L) }
+    var cycleId by rememberSaveable(editing?.id) { mutableStateOf(editing?.cropCycleId ?: 0L) }
+    var photo by rememberSaveable(editing?.id) { mutableStateOf(editing?.receiptPath ?: "") }
+    var notes by rememberSaveable(editing?.id) { mutableStateOf(editing?.notes ?: "") }
     var newCategory by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     val selectedCat = categories.firstOrNull { it.first == categoryId }?.second ?: ""
@@ -279,7 +303,30 @@ private fun IncomeForm(
             MoneyField(received, { received = it }, strings("received_amt") + " — " + strings("optional"))
             Text(strings("still_outstanding") + " = " + strings("total") + " − " + strings("received_amt") + ". " + strings("optional") + ": " + strings("received_amt"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             DateField(dateText, { dateText = it }, strings("date"))
-            LabeledField(customer, { customer = it }, strings("customer"))
+            // Pick a saved customer, or type a name for a new one (saved on Save).
+            val pickedCustomer = customers.firstOrNull { it.id == customerId }
+            DropdownField(
+                strings("customer"),
+                pickedCustomer?.name ?: customer.ifBlank { "\u2014" },
+                listOf("0" to strings("select_customer"), "-1" to strings("new_customer")) +
+                    customers.map { it.id.toString() to it.name }
+            ) { value ->
+                val id = value.toLongOrNull() ?: 0L
+                if (id > 0L) {
+                    customerId = id
+                    customer = customers.firstOrNull { it.id == id }?.name ?: customer
+                } else {
+                    customerId = 0L
+                    if (id == 0L) customer = ""
+                }
+            }
+            if (pickedCustomer != null && pickedCustomer.phone.isNotBlank()) {
+                Text("${strings("phone")}: ${pickedCustomer.phone}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            LabeledField(customer, { text ->
+                customer = text
+                customerId = customers.firstOrNull { it.name.equals(text.trim(), ignoreCase = true) }?.id ?: 0L
+            }, strings("customer"))
             Text(strings("payment_method"), style = MaterialTheme.typography.labelLarge)
             ChoiceRow(listOf("Cash", "Mobile money", "Bank transfer", "Credit", "Other"), method, { method = it })
             DropdownField(strings("linked_group"), selectedGroup, listOf("0" to strings("no_group")) + groups.map { it.first.toString() to it.second }) { groupId = it.toLongOrNull() ?: 0L }
@@ -305,16 +352,17 @@ private fun IncomeForm(
                                     categoryId = categoryId, product = product.trim(), quantity = qty, unit = unit.trim(),
                                     unitPriceMinor = up, totalMinor = totalMinor, amountReceivedMinor = receivedMinor,
                                     epochDay = day, customer = customer.trim(), paymentMethod = method,
-                                    receiptPath = photo, notes = notes.trim(), cropCycleId = cycleId, livestockGroupId = groupId
+                                    receiptPath = photo, notes = notes.trim(), cropCycleId = cycleId, livestockGroupId = groupId,
+                                    customerId = customerId
                                 )
-                                repo.rememberCustomer(customer)
                             } else {
                                 repo.updateIncome(
                                     editing.copy(
                                         categoryId = categoryId, product = product.trim(), quantity = qty, unit = unit.trim(),
                                         unitPriceMinor = up, totalMinor = totalMinor, amountReceivedMinor = receivedMinor,
                                         epochDay = day, customer = customer.trim(), paymentMethod = method,
-                                        receiptPath = photo, notes = notes.trim(), cropCycleId = cycleId, livestockGroupId = groupId
+                                        receiptPath = photo, notes = notes.trim(), cropCycleId = cycleId, livestockGroupId = groupId,
+                                        customerId = customerId
                                     )
                                 )
                             }

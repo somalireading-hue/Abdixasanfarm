@@ -104,8 +104,15 @@ photo, and optionally link to a livestock group or crop cycle.
 
 **Income tab → Record Income**: what you sold (milk, eggs, livestock,
 crops, hay…), quantity, unit price, total, how much cash you received,
-customer, date, payment method. Anything not yet received stays as
-“still owed” until you record the customer’s payment.
+customer (pick a saved customer from the list, or type a new name — it is
+saved for next time), date, payment method. Anything not yet received
+stays as “still owed” until you record the customer’s payment.
+
+Every income gets a permanent invoice number like **AHT-2027-0001**
+(shown on the record, searchable in the Income search box, and printed
+on PDFs/Excel). Numbers are never reused, even if a record is deleted,
+and editing a record never changes its number. Your older income records
+were numbered automatically when this update was installed.
 
 You can add your own categories in the form or in Settings.
 
@@ -193,12 +200,29 @@ and share it (e.g. WhatsApp, email, print for the bank).
 
 **Export any list as PDF or Excel:** every Money/Herd/Farm list — Investments,
 Assets, Expenses, Income, Workers, Livestock, Crops and the Reports figures —
-has **Export PDF** and **Export Excel** buttons. PDF files use the branded
-AHT FARM invoice layout (farm logo, green title box and table, optional
-total, payment-information box with the Darasaalam Bank and Dahabshiil
-accounts, footer bar). Excel files open in Excel/Sheets with a green header
-row and numeric amount columns you can sum yourself. Exports respect the
-date filter and search shown on screen.
+has **PDF**, **Share** and **Excel** buttons. Tapping **PDF** creates the
+file and opens it straight away in your PDF viewer app (if none is
+installed you will see a message — use Share to send the file instead).
+PDF files use the branded AHT FARM invoice layout (farm logo, green title
+box and table, optional total, payment-information box with the Darasaalam
+Bank and Dahabshiil accounts at the bottom of the last page, footer bar).
+Excel files open in Excel/Sheets with a green header row and numeric
+amount columns you can sum yourself. Exports always contain exactly the
+records and totals shown on screen, with the same date filter and search.
+
+**Customers (More → Customers, or the Customers button on the Income
+tab):** save each customer’s name, phone and notes (Add customer, tap the
+pencil to edit). Tap a customer to see all their invoices with invoice
+number, date, items, total, paid and still owed, their payment history
+and their total still owed. Record a payment against any unpaid invoice,
+or export a **customer statement PDF** (PDF opens it, Share sends it).
+Customers are matched by exact name only — “Asha Cali” and “Asha C.” are
+kept as two different customers and are never merged automatically.
+
+**Receipt photos:** choosing a photo now safely copies a resized copy
+into the app (large camera photos no longer crash the form, and anything
+you already typed stays put). Photos are included in backup/restore, so
+your receipts come back with your data on a new phone.
 
 **Appearance (Settings → Theme):** choose Light, Dark, or System. Light mode
 is a brighter green/teal/amber palette; Dark mode is a deep-green dark theme.
