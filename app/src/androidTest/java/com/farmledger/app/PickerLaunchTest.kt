@@ -5,8 +5,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
-import androidx.test.uiautomator.UiScrollable
-import androidx.test.uiautomator.UiSelector
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -19,6 +17,8 @@ import org.junit.runner.RunWith
  * the system file picker (a different app's window comes to the front).
  * These exercise the exact startActivityForResult path that silently
  * failed on the user's Samsung phone; Robolectric unit tests cannot.
+ * Scrolling is done with raw swipes because Compose LazyColumn nodes are
+ * not reliably reported as scrollable to UIAutomator's UiScrollable.
  */
 @RunWith(AndroidJUnit4::class)
 class PickerLaunchTest {
@@ -36,7 +36,7 @@ class PickerLaunchTest {
         assertNotNull("FarmLedger launch intent must exist", intent)
         context.startActivity(intent)
         assertTrue("app should come to the foreground", waitForPackage(packageName, 20_000L))
-        device.waitForIdle(5_000)
+        device.waitForIdle()
     }
 
     private fun waitForPackage(expected: String, timeoutMs: Long): Boolean {
@@ -51,53 +51,62 @@ class PickerLaunchTest {
     private fun waitForPicker(timeoutMs: Long = 10_000L): Boolean {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
-            val current = device.currentPackageName
-            if (current != packageName) return true
+            if (device.currentPackageName != packageName) return true
             Thread.sleep(250)
         }
         return false
     }
 
-    private fun tapText(text: String): UiObject2 {
-        device.waitForIdle(5_000)
-        val obj = device.findObject(By.text(text))
-            ?: UiScrollable(UiSelector().scrollable(true)).scrollTextIntoView(text).let { device.findObject(By.text(text)) }
-        assertNotNull("expected UI element with text: $text", obj)
-        obj!!.click()
-        device.waitForIdle(3_000)
+    private fun findText(text: String): UiObject2? = device.findObject(By.text(text))
+
+    private fun scrollUntilVisible(text: String, maxSwipes: Int = 15): UiObject2 {
+        for (attempt in 0..maxSwipes) {
+            findText(text)?.let { return it }
+            val width = device.displayWidth
+            val height = device.displayHeight
+            device.swipe(width / 2, (height * 0.78).toInt(), width / 2, (height * 0.30).toInt(), 25)
+            device.waitForIdle()
+        }
+        throw AssertionError(
+            "Text not visible after scrolling: '$text' (front package: ${device.currentPackageName})"
+        )
+    }
+
+    private fun tapText(text: String, scroll: Boolean = false): UiObject2 {
+        val obj = if (scroll) scrollUntilVisible(text) else (findText(text) ?: scrollUntilVisible(text))
+        obj.click()
+        device.waitForIdle()
         return obj
     }
 
     private fun openSettings() {
         tapText("More")
         tapText("Settings")
-        device.waitForIdle(5_000)
+        device.waitForIdle()
     }
 
     @Test
     fun exportBackupOpensSystemPicker() {
         openSettings()
-        UiScrollable(UiSelector().scrollable(true)).scrollTextIntoView("Export backup file")
-        tapText("Export backup file")
+        tapText("Export backup file", scroll = true)
         assertTrue(
             "Tapping Export backup file must open the system picker (front package was ${device.currentPackageName})",
             waitForPicker()
         )
         device.pressBack()
-        device.waitForIdle(3_000)
+        device.waitForIdle()
     }
 
     @Test
     fun restoreOpensSystemPicker() {
         openSettings()
-        UiScrollable(UiSelector().scrollable(true)).scrollTextIntoView("Restore from backup")
-        tapText("Restore from backup")
+        tapText("Restore from backup", scroll = true)
         assertTrue(
             "Tapping Restore from backup must open the system picker (front package was ${device.currentPackageName})",
             waitForPicker()
         )
         device.pressBack()
-        device.waitForIdle(3_000)
+        device.waitForIdle()
     }
 
     @Test
@@ -105,13 +114,12 @@ class PickerLaunchTest {
         tapText("Money")
         tapText("Expenses")
         tapText("Record Expense")
-        UiScrollable(UiSelector().scrollable(true)).scrollTextIntoView("Choose photo")
-        tapText("Choose photo")
+        tapText("Choose photo", scroll = true)
         assertTrue(
             "Tapping Choose photo must open the system picker (front package was ${device.currentPackageName})",
             waitForPicker()
         )
         device.pressBack()
-        device.waitForIdle(3_000)
+        device.waitForIdle()
     }
 }

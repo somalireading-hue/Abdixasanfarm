@@ -200,3 +200,31 @@ jobs:
           arch: x86_64
           profile: Nexus 6
           script: ./gradlew :app:connectedDebugAndroidTest --stacktrace
+
+      - name: Surface instrumented failures as annotations
+        if: failure()
+        run: |
+          python3 - <<'PYEOF'
+          import glob, xml.etree.ElementTree as ET
+          for path in glob.glob("app/build/outputs/androidTest-results/**/*.xml", recursive=True):
+              try:
+                  tree = ET.parse(path)
+              except Exception as e:
+                  print(f"::error::XML parse failed {path}: {e}")
+                  continue
+              for tc in tree.iter("testcase"):
+                  for fail in list(tc.iter("failure")) + list(tc.iter("error")):
+                      msg = (fail.get("message") or "")[:300]
+                      print(f"::error::TESTCASE {tc.get('classname')}#{tc.get('name')} :: {msg}")
+          PYEOF
+          true
+
+      - name: Upload instrumented test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: instrumented-test-reports
+          path: |
+            app/build/reports/androidTests/
+            app/build/outputs/androidTest-results/
+          if-no-files-found: ignore
