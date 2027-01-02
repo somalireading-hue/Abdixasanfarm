@@ -4,6 +4,8 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.provider.OpenableColumns
+import android.util.Log
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +30,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -112,14 +115,19 @@ fun SettingsScreen(
     var restoreBusy by remember { mutableStateOf(false) }
 
     // ---- Backup export (Save-As) and restore (Open-Document) ----
-    // Explicit ACTION_CREATE_DOCUMENT / ACTION_OPEN_DOCUMENT intents (the
-    // SAF byte-for-byte contract) so the system picker opens reliably on
-    // every device. Success is only reported AFTER the bytes are actually
-    // written/restored; cancelling the picker changes nothing.
+    // Manual startActivityForResult via LegacyPickerBridge (see MainActivity):
+    // bypasses the AndroidX result registry, which on the user's phone
+    // silently did nothing for these launches. Every tap/launch/result is
+    // logged (logcat tag FarmLedgerPicker) and failures are shown on screen
+    // (Toast + banner here in the card, not only at the top of the list).
+    // Success is only reported AFTER bytes are actually written/restored.
     var pendingRestoreDb by remember { mutableStateOf<ByteArray?>(null) }
     var pendingRestoreText by remember { mutableStateOf<String?>(null) }
     var pendingRestoreName by remember { mutableStateOf("") }
     var confirmRestore by remember { mutableStateOf(false) }
+    var backupInfo by remember { mutableStateOf<String?>(null) }
+    var pickerLaunchStartedAt by remember { mutableStateOf(0L) }
+    var pickerLaunchAttempt by remember { mutableStateOf(0) }
 
     fun backupFileName(): String {
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
@@ -135,84 +143,121 @@ fun SettingsScreen(
         return fromCursor?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment ?: "backup"
     }
 
-    val createDocLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        val uri = result.data?.data
-        if (result.resultCode == Activity.RESULT_OK && uri != null) {
-            scope.launch {
-                try {
-                    withContext(Dispatchers.IO) {
-                        context.contentResolver.openOutputStream(uri)?.use { out ->
-                            repo.exportBackupTo(out)
-                        } ?: throw IllegalStateException(strings("export_failed"))
-                    }
-                    error = null
-                    info = strings("backup_saved")
-                } catch (e: Exception) {
-                    error = e.message?.takeIf { it.isNotBlank() } ?: strings("export_failed")
-                }
-            }
-        }
-    }
-
-    fun launchCreateDocument() {
+    fun launchPicker(intent: Intent, code: Int, label: String, attempt: Int) {
+        pickerLaunchStartedAt = System.currentTimeMillis()
+        pickerLaunchAttempt = attempt
         try {
-            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "application/json"
-                putExtra(Intent.EXTRA_TITLE, backupFileName())
-            }
-            createDocLauncher.launch(intent)
-        } catch (e: ActivityNotFoundException) {
-            error = strings("picker_failed")
-        } catch (e: Exception) {
-            error = e.message?.takeIf { it.isNotBlank() } ?: strings("picker_failed")
+            Log.i(PICKER_TAG, "Tap: $label (attempt=$attempt) -> startActivityForResult(action=${intent.action}, type=${intent.type}, code=$code)")
+            val activity = findActivity(context) ?: throw IllegalStateException("Activity not found")
+            Log.i(PICKER_TAG, "Launching $label on ${activity.javaClass.simpleName}")
+            activity.startActivityForResult(intent, code)
+            Log.i(PICKER_TAG, "Launched $label")
+        } catch (t: Throwable) {
+            Log.e(PICKER_TAG, "FAILED to launch $label", t)
+            val detail = t.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
+            error = "$detail — ${strings("picker_failed")}"
+            Toast.makeText(context, strings("picker_failed"), Toast.LENGTH_LONG).show()
         }
     }
 
-    val openDocLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        val uri = result.data?.data
-        if (result.resultCode == Activity.RESULT_OK && uri != null) {
-            scope.launch {
-                try {
-                    val bytes = withContext(Dispatchers.IO) {
-                        context.contentResolver.openInputStream(uri)?.readBytes()
-                            ?: throw IllegalStateException(strings("restore_invalid"))
-                    }
-                    val asText = runCatching { String(bytes, Charsets.UTF_8) }.getOrDefault("")
-                    val isEnvelope = asText.trim().startsWith("{")
-                    val dbBytes = if (isEnvelope) repo.decodeBackupBytes(asText) else bytes
-                    // Validate BEFORE asking: a FarmLedger envelope wrapping a
-                    // real SQLite database. Wrong files never touch our data.
-                    require(dbBytes.isNotEmpty()) { strings("restore_invalid") }
-                    val header = String(dbBytes.copyOf(minOf(16, dbBytes.size)), Charsets.US_ASCII)
-                    require(header.startsWith("SQLite format 3")) { strings("restore_invalid") }
-                    pendingRestoreDb = dbBytes
-                    pendingRestoreText = if (isEnvelope) asText else null
-                    pendingRestoreName = displayNameOf(uri)
-                    confirmRestore = true
-                } catch (e: Exception) {
-                    error = e.message?.takeIf { it.isNotBlank() } ?: strings("restore_invalid")
-                }
-            }
+    fun launchCreateDocument(attempt: Int = 0) {
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = if (attempt == 0) "application/json" else "*/*"
+            putExtra(Intent.EXTRA_TITLE, backupFileName())
         }
+        launchPicker(intent, LegacyPickerBridge.REQUEST_BACKUP_CREATE, "Export backup file", attempt)
     }
 
-    fun launchOpenDocument() {
-        try {
-            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+    fun launchOpenDocument(attempt: Int = 0) {
+        val intent = if (attempt == 0) {
+            Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
                 type = "*/*"
             }
-            openDocLauncher.launch(intent)
-        } catch (e: ActivityNotFoundException) {
-            error = strings("picker_failed")
-        } catch (e: Exception) {
-            error = e.message?.takeIf { it.isNotBlank() } ?: strings("picker_failed")
+        } else {
+            Intent(Intent.ACTION_GET_CONTENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+            }
         }
+        launchPicker(intent, LegacyPickerBridge.REQUEST_BACKUP_OPEN, "Restore from backup", attempt)
+    }
+
+    fun handlePickerCancelled(label: String, retry: () -> Unit) {
+        val tookMs = System.currentTimeMillis() - pickerLaunchStartedAt
+        Log.w(PICKER_TAG, "$label picker returned RESULT_CANCELED after ${tookMs}ms (attempt=$pickerLaunchAttempt)")
+        if (tookMs < 1200L) {
+            if (pickerLaunchAttempt == 0) {
+                Log.w(PICKER_TAG, "$label picker failed instantly; retrying once with fallback intent")
+                retry()
+            } else {
+                Log.e(PICKER_TAG, "$label picker failed instantly twice")
+                error = strings("picker_failed")
+                Toast.makeText(context, strings("picker_failed"), Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        val handler: (Int, Int, Intent?) -> Unit = { code, resultCode, data ->
+            val uri = data?.data
+            when (code) {
+                LegacyPickerBridge.REQUEST_BACKUP_CREATE -> {
+                    Log.i(PICKER_TAG, "Export picker result: resultCode=$resultCode uri=$uri")
+                    if (resultCode == Activity.RESULT_OK && uri != null) {
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                                        repo.exportBackupTo(out)
+                                    } ?: throw IllegalStateException(strings("export_failed"))
+                                }
+                                Log.i(PICKER_TAG, "Backup written to $uri")
+                                error = null
+                                backupInfo = strings("backup_saved")
+                            } catch (t: Throwable) {
+                                Log.e(PICKER_TAG, "Writing backup FAILED", t)
+                                error = t.message?.takeIf { it.isNotBlank() } ?: strings("export_failed")
+                            }
+                        }
+                    } else {
+                        handlePickerCancelled("Export") { launchCreateDocument(attempt = 1) }
+                    }
+                }
+                LegacyPickerBridge.REQUEST_BACKUP_OPEN -> {
+                    Log.i(PICKER_TAG, "Restore picker result: resultCode=$resultCode uri=$uri")
+                    if (resultCode == Activity.RESULT_OK && uri != null) {
+                        scope.launch {
+                            try {
+                                val bytes = withContext(Dispatchers.IO) {
+                                    context.contentResolver.openInputStream(uri)?.readBytes()
+                                        ?: throw IllegalStateException(strings("restore_invalid"))
+                                }
+                                val asText = runCatching { String(bytes, Charsets.UTF_8) }.getOrDefault("")
+                                val isEnvelope = asText.trim().startsWith("{")
+                                val dbBytes = if (isEnvelope) repo.decodeBackupBytes(asText) else bytes
+                                require(dbBytes.isNotEmpty()) { strings("restore_invalid") }
+                                val header = String(dbBytes.copyOf(minOf(16, dbBytes.size)), Charsets.US_ASCII)
+                                require(header.startsWith("SQLite format 3")) { strings("restore_invalid") }
+                                Log.i(PICKER_TAG, "Restore file validated: ${dbBytes.size} bytes, awaiting confirmation")
+                                pendingRestoreDb = dbBytes
+                                pendingRestoreText = if (isEnvelope) asText else null
+                                pendingRestoreName = displayNameOf(uri)
+                                confirmRestore = true
+                            } catch (t: Throwable) {
+                                Log.e(PICKER_TAG, "Restore file validation FAILED", t)
+                                error = t.message?.takeIf { it.isNotBlank() } ?: strings("restore_invalid")
+                            }
+                        }
+                    } else {
+                        handlePickerCancelled("Restore") { launchOpenDocument(attempt = 1) }
+                    }
+                }
+            }
+        }
+        LegacyPickerBridge.register(handler)
+        onDispose { LegacyPickerBridge.unregister(handler) }
     }
 
     if (confirmRestore) {
@@ -236,15 +281,17 @@ fun SettingsScreen(
                                 repo.closeDatabaseForRestore()
                                 repo.writeRestoredDatabase(dbBytes)
                             }
+                            Log.i(PICKER_TAG, "Backup restored, restarting")
                             info = strings("restore_done")
                             val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
                                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
                             }
                             if (intent != null) context.startActivity(intent)
                             exitProcess(0)
-                        } catch (e: Exception) {
+                        } catch (t: Throwable) {
+                            Log.e(PICKER_TAG, "Restore FAILED", t)
                             restoreBusy = false
-                            error = e.message?.takeIf { it.isNotBlank() } ?: strings("restore_invalid")
+                            error = t.message?.takeIf { it.isNotBlank() } ?: strings("restore_invalid")
                         }
                     }
                 }) { Text(strings("restore_backup")) }
@@ -500,7 +547,11 @@ fun SettingsScreen(
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(strings("backup_hint"), style = MaterialTheme.typography.bodySmall)
-                    Button(onClick = { launchCreateDocument() }, modifier = Modifier.fillMaxWidth()) {
+                    ErrorBanner(error)
+                    if (backupInfo != null) {
+                        Text(backupInfo!!, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                    }
+                    Button(onClick = { backupInfo = null; launchCreateDocument() }, modifier = Modifier.fillMaxWidth()) {
                         Text(strings("export_backup"))
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -518,7 +569,7 @@ fun SettingsScreen(
                                 }
                             }
                         }, modifier = Modifier.weight(1f)) { Text(strings("share_backup")) }
-                        OutlinedButton(onClick = { launchOpenDocument() }, modifier = Modifier.weight(1f), enabled = !restoreBusy) {
+                        OutlinedButton(onClick = { backupInfo = null; launchOpenDocument() }, modifier = Modifier.weight(1f), enabled = !restoreBusy) {
                             Text(strings("restore_backup"))
                         }
                     }

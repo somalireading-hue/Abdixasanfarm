@@ -1,5 +1,6 @@
 package com.farmledger.app
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.biometric.BiometricPrompt
@@ -176,11 +177,63 @@ private val FarmTypography = Typography(
     labelSmall = interStyle(FontWeight.Medium, 11, 15)
 )
 
+
+/**
+ * Manual activity-result bridge for the system pickers (backup export /
+ * restore / receipt photo).
+ *
+ * These used to go through AndroidX `rememberLauncherForActivityResult`
+ * (StartActivityForResult). On the user's phone every such launch silently
+ * did nothing — indistinguishable from a picker that opened and instantly
+ * cancelled — while direct `context.startActivity` (Share) worked. The
+ * registry allocates request codes dynamically (a class of failure that
+ * includes the framework's "Can only use lower 16 bits for requestCode"
+ * crash), so the pickers now use classic `startActivityForResult` with
+ * small fixed request codes, delivered here. One handler at a time is
+ * enough: only one picker can be open at once.
+ */
+object LegacyPickerBridge {
+    const val REQUEST_BACKUP_CREATE = 9101
+    const val REQUEST_BACKUP_OPEN = 9102
+    const val REQUEST_PHOTO = 9201
+
+    @Volatile
+    private var handler: ((requestCode: Int, resultCode: Int, data: Intent?) -> Unit)? = null
+
+    fun register(h: (requestCode: Int, resultCode: Int, data: Intent?) -> Unit) {
+        handler = h
+    }
+
+    fun unregister(h: (requestCode: Int, resultCode: Int, data: Intent?) -> Unit) {
+        if (handler === h) handler = null
+    }
+
+    fun dispatch(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
+        val current = handler ?: return false
+        current(requestCode, resultCode, data)
+        return true
+    }
+
+    fun isOurRequestCode(requestCode: Int): Boolean =
+        requestCode == REQUEST_BACKUP_CREATE || requestCode == REQUEST_BACKUP_OPEN || requestCode == REQUEST_PHOTO
+}
+
 class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
             FarmLedgerApp()
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (LegacyPickerBridge.isOurRequestCode(requestCode)) {
+            android.util.Log.i(
+                "FarmLedgerPicker",
+                "onActivityResult code=$requestCode resultCode=$resultCode hasUri=${data?.data != null}"
+            )
+            LegacyPickerBridge.dispatch(requestCode, resultCode, data)
         }
     }
 }

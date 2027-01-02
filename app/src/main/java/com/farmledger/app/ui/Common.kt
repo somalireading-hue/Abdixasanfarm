@@ -1,12 +1,16 @@
 package com.farmledger.app.ui
 
+import android.app.Activity
 import android.app.DatePickerDialog
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
+import android.util.Log
 import android.widget.Toast
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -47,6 +51,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.MutableState
@@ -72,6 +77,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import com.farmledger.app.LegacyPickerBridge
 import com.farmledger.app.data.AllData
 import com.farmledger.app.data.FarmProfileEntity
 import com.farmledger.app.data.FarmRepository
@@ -253,6 +259,19 @@ fun DropdownField(
     }
 }
 
+/** Logcat tag for every picker launch/result (filter: FarmLedgerPicker). */
+const val PICKER_TAG: String = "FarmLedgerPicker"
+
+/** Unwraps ContextWrapper chains (e.g. locale/theme wrappers) to the host Activity. */
+fun findActivity(context: Context): Activity? {
+    var current: Context = context
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        current = current.baseContext
+    }
+    return current as? Activity
+}
+
 /**
  * Sample size (power of two) so decoding a huge camera photo (e.g. 48 MP)
  * fits [maxDim] on the long side without running out of memory. Pure
@@ -361,31 +380,59 @@ fun PhotoField(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var error by remember { mutableStateOf<String?>(null) }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) {
-            scope.launch {
-                try {
-                    val file = withContext(Dispatchers.IO) { copyResizedPhoto(context, uri) }
-                    error = null
-                    onPath(file.absolutePath)
-                } catch (e: OutOfMemoryError) {
-                    error = strings("photo_error")
-                } catch (e: Exception) {
-                    error = strings("photo_error")
+    val currentOnPath by rememberUpdatedState(onPath)
+    val currentStrings by rememberUpdatedState(strings)
+
+    // Manual startActivityForResult via LegacyPickerBridge (see MainActivity):
+    // bypasses the AndroidX result registry entirely, with fixed request code.
+    DisposableEffect(Unit) {
+        val handler: (Int, Int, Intent?) -> Unit = { code, resultCode, data ->
+            if (code == LegacyPickerBridge.REQUEST_PHOTO) {
+                val uri = data?.data
+                Log.i(PICKER_TAG, "Photo picker result: resultCode=$resultCode uri=$uri")
+                if (resultCode == Activity.RESULT_OK && uri != null) {
+                    scope.launch {
+                        try {
+                            val file = withContext(Dispatchers.IO) { copyResizedPhoto(context, uri) }
+                            error = null
+                            currentOnPath(file.absolutePath)
+                        } catch (e: OutOfMemoryError) {
+                            Log.e(PICKER_TAG, "Photo copy ran out of memory", e)
+                            error = currentStrings("photo_error")
+                        } catch (e: Throwable) {
+                            Log.e(PICKER_TAG, "Photo copy failed", e)
+                            error = currentStrings("photo_error")
+                        }
+                    }
                 }
             }
         }
+        LegacyPickerBridge.register(handler)
+        onDispose { LegacyPickerBridge.unregister(handler) }
     }
+
+    fun launchPhotoPicker() {
+        try {
+            val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "image/*"
+            }
+            val activity = findActivity(context)
+                ?: throw IllegalStateException("No Activity found for photo picker")
+            Log.i(PICKER_TAG, "Tap: Choose photo -> startActivityForResult(ACTION_GET_CONTENT, image/*, ${LegacyPickerBridge.REQUEST_PHOTO}) on ${activity.javaClass.simpleName}")
+            activity.startActivityForResult(intent, LegacyPickerBridge.REQUEST_PHOTO)
+            Log.i(PICKER_TAG, "Photo picker launched")
+        } catch (t: Throwable) {
+            Log.e(PICKER_TAG, "Photo picker launch FAILED", t)
+            error = strings("photo_error")
+            Toast.makeText(context, strings("photo_error"), Toast.LENGTH_LONG).show()
+        }
+    }
+
     Column(modifier = modifier.fillMaxWidth()) {
         Text("${strings("receipt_photo")} (${strings("optional")})", style = MaterialTheme.typography.labelLarge)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Button(onClick = {
-                try {
-                    launcher.launch("image/*")
-                } catch (e: Exception) {
-                    error = strings("photo_error")
-                }
-            }) { Text(strings("choose_photo")) }
+            Button(onClick = { launchPhotoPicker() }) { Text(strings("choose_photo")) }
             if (path.isNotBlank()) {
                 Spacer(Modifier.width(8.dp))
                 TextButton(onClick = { onPath("") }) { Text(strings("delete")) }

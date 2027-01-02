@@ -238,6 +238,32 @@ this repository by CI on every push.
   phase-10 repository tests; the picker flows themselves need a real
   phone to exercise (no DocumentsUI in CI).
 
+## Phase 12 additions (picker launch diagnosis + emulator tests)
+
+- Diagnosis (user's Samsung phone): Share backup (direct
+  `context.startActivity`) worked, but Export/Restore launched through
+  the AndroidX result registry did nothing and showed no error: picker
+  failures were written to a banner at the top of the long Settings list
+  (off-screen at the Backup card), and the registry launch path itself
+  is a suspect (activity-compose 1.9.0; this class of failure includes
+  the framework "lower 16 bits for requestCode" error). No context
+  wrapping exists in MainActivity (FragmentActivity, plain setContent).
+- Fix: all pickers (backup create/open, receipt photo) now use classic
+  `startActivityForResult` with fixed request codes via
+  `LegacyPickerBridge` (MainActivity.onActivityResult), bypassing the
+  registry. Every tap/launch/result/exception is logged to logcat
+  (tag `FarmLedgerPicker`), exceptions are caught as Throwable and
+  shown on screen (Toast + banner inside the Backup card). A picker
+  that instantly cancels (<1.2s) is retried once with a fallback intent
+  (any-type CREATE_DOCUMENT / GET_CONTENT) before showing the error.
+- Instrumented tests (`PickerLaunchTest`, UIAutomator) tap Export
+  backup, Restore and Choose photo and assert the system picker window
+  actually opens; they run on an API-34 emulator in CI
+  (`instrumented-pickers` job). They cannot reproduce Samsung-specific
+  DocumentsUI behaviour — if the user's phone still fails, the logcat
+  trail (tag FarmLedgerPicker) plus the on-screen message will show
+  whether the picker rejected the intent or returned instantly.
+
 ## Known limitations (documented, not hidden)
 
 - The APK is a **debug-signed** build (personal use). For Google Play or a
