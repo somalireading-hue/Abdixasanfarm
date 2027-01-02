@@ -57,14 +57,16 @@ class PickerLaunchTest {
         return false
     }
 
-    private fun findText(text: String): UiObject2? = device.findObject(By.text(text))
+    private fun findText(text: String): UiObject2? =
+        device.findObject(By.text(text)) ?: device.findObject(By.textContains(text))
 
-    private fun scrollUntilVisible(text: String, maxSwipes: Int = 15): UiObject2 {
+    private fun scrollUntilVisible(text: String, maxSwipes: Int = 30): UiObject2 {
         for (attempt in 0..maxSwipes) {
             findText(text)?.let { return it }
             val width = device.displayWidth
             val height = device.displayHeight
-            device.swipe(width / 2, (height * 0.78).toInt(), width / 2, (height * 0.30).toInt(), 25)
+            // Slow, short swipes: fast flicks can fling a LazyColumn past the target.
+            device.swipe(width / 2, (height * 0.70).toInt(), width / 2, (height * 0.38).toInt(), 60)
             device.waitForIdle()
         }
         throw AssertionError(
