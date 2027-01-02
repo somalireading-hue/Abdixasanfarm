@@ -1,6 +1,9 @@
 package com.farmledger.app.ui
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -108,58 +111,150 @@ fun SettingsScreen(
     var confirmErase by remember { mutableStateOf(false) }
     var restoreBusy by remember { mutableStateOf(false) }
 
-    val backupCreateLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/json")
-    ) { uri ->
-        if (uri != null) {
+    // ---- Backup export (Save-As) and restore (Open-Document) ----
+    // Explicit ACTION_CREATE_DOCUMENT / ACTION_OPEN_DOCUMENT intents (the
+    // SAF byte-for-byte contract) so the system picker opens reliably on
+    // every device. Success is only reported AFTER the bytes are actually
+    // written/restored; cancelling the picker changes nothing.
+    var pendingRestoreDb by remember { mutableStateOf<ByteArray?>(null) }
+    var pendingRestoreText by remember { mutableStateOf<String?>(null) }
+    var pendingRestoreName by remember { mutableStateOf("") }
+    var confirmRestore by remember { mutableStateOf(false) }
+
+    fun backupFileName(): String {
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        return "FarmLedger_Backup_$stamp.farmledger-backup.json"
+    }
+
+    fun displayNameOf(uri: android.net.Uri): String {
+        val fromCursor = runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        }.getOrNull()
+        return fromCursor?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment ?: "backup"
+    }
+
+    val createDocLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val uri = result.data?.data
+        if (result.resultCode == Activity.RESULT_OK && uri != null) {
             scope.launch {
                 try {
                     withContext(Dispatchers.IO) {
                         context.contentResolver.openOutputStream(uri)?.use { out ->
                             repo.exportBackupTo(out)
-                        } ?: throw IllegalArgumentException("Could not write file")
+                        } ?: throw IllegalStateException(strings("export_failed"))
                     }
+                    error = null
                     info = strings("backup_saved")
-                } catch (e: Exception) { error = e.message }
+                } catch (e: Exception) {
+                    error = e.message?.takeIf { it.isNotBlank() } ?: strings("export_failed")
+                }
             }
         }
     }
 
-    val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            restoreBusy = true
+    fun launchCreateDocument() {
+        try {
+            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "application/json"
+                putExtra(Intent.EXTRA_TITLE, backupFileName())
+            }
+            createDocLauncher.launch(intent)
+        } catch (e: ActivityNotFoundException) {
+            error = strings("picker_failed")
+        } catch (e: Exception) {
+            error = e.message?.takeIf { it.isNotBlank() } ?: strings("picker_failed")
+        }
+    }
+
+    val openDocLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val uri = result.data?.data
+        if (result.resultCode == Activity.RESULT_OK && uri != null) {
             scope.launch {
                 try {
                     val bytes = withContext(Dispatchers.IO) {
                         context.contentResolver.openInputStream(uri)?.readBytes()
-                            ?: throw IllegalArgumentException("Could not read file")
+                            ?: throw IllegalStateException(strings("restore_invalid"))
                     }
-                    val dbBytes = withContext(Dispatchers.IO) {
-                        val asText = runCatching { String(bytes, Charsets.UTF_8) }.getOrDefault("")
-                        if (asText.trim().startsWith("{")) {
-                            // Restore embedded receipt photos too (best effort:
-                            // a broken photo entry must not lose the database).
-                            runCatching { repo.restoreBackupPhotos(asText) }
-                            repo.decodeBackupBytes(asText)
-                        } else bytes
-                    }
-                    withContext(Dispatchers.IO) {
-                        repo.closeDatabaseForRestore()
-                        repo.writeRestoredDatabase(dbBytes)
-                    }
-                    info = strings("restore_done")
-                    // Restart the process so Room re-opens the restored database.
-                    val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-                    }
-                    if (intent != null) context.startActivity(intent)
-                    exitProcess(0)
+                    val asText = runCatching { String(bytes, Charsets.UTF_8) }.getOrDefault("")
+                    val isEnvelope = asText.trim().startsWith("{")
+                    val dbBytes = if (isEnvelope) repo.decodeBackupBytes(asText) else bytes
+                    // Validate BEFORE asking: a FarmLedger envelope wrapping a
+                    // real SQLite database. Wrong files never touch our data.
+                    require(dbBytes.isNotEmpty()) { strings("restore_invalid") }
+                    val header = String(dbBytes.copyOf(minOf(16, dbBytes.size)), Charsets.US_ASCII)
+                    require(header.startsWith("SQLite format 3")) { strings("restore_invalid") }
+                    pendingRestoreDb = dbBytes
+                    pendingRestoreText = if (isEnvelope) asText else null
+                    pendingRestoreName = displayNameOf(uri)
+                    confirmRestore = true
                 } catch (e: Exception) {
-                    restoreBusy = false
-                    error = e.message ?: "Restore failed"
+                    error = e.message?.takeIf { it.isNotBlank() } ?: strings("restore_invalid")
                 }
             }
         }
+    }
+
+    fun launchOpenDocument() {
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+            }
+            openDocLauncher.launch(intent)
+        } catch (e: ActivityNotFoundException) {
+            error = strings("picker_failed")
+        } catch (e: Exception) {
+            error = e.message?.takeIf { it.isNotBlank() } ?: strings("picker_failed")
+        }
+    }
+
+    if (confirmRestore) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmRestore = false; pendingRestoreDb = null; pendingRestoreText = null },
+            title = { Text(strings("restore_backup")) },
+            text = { Text(strings("restore_confirm_body").replace("%s", pendingRestoreName.ifBlank { "backup" })) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    confirmRestore = false
+                    val dbBytes = pendingRestoreDb
+                    val text = pendingRestoreText
+                    pendingRestoreDb = null
+                    pendingRestoreText = null
+                    if (dbBytes == null) return@TextButton
+                    restoreBusy = true
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) {
+                                if (text != null) runCatching { repo.restoreBackupPhotos(text) }
+                                repo.closeDatabaseForRestore()
+                                repo.writeRestoredDatabase(dbBytes)
+                            }
+                            info = strings("restore_done")
+                            val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                            }
+                            if (intent != null) context.startActivity(intent)
+                            exitProcess(0)
+                        } catch (e: Exception) {
+                            restoreBusy = false
+                            error = e.message?.takeIf { it.isNotBlank() } ?: strings("restore_invalid")
+                        }
+                    }
+                }) { Text(strings("restore_backup")) }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = { confirmRestore = false; pendingRestoreDb = null; pendingRestoreText = null }
+                ) { Text(strings("cancel")) }
+            }
+        )
     }
 
     LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
@@ -404,21 +499,29 @@ fun SettingsScreen(
             SectionTitle(strings("backup_t"))
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(strings("backup_saved"), style = MaterialTheme.typography.bodySmall)
-                    Button(onClick = {
-                        try {
-                            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-                            backupCreateLauncher.launch("FarmLedger_Backup_$stamp.farmledger-backup.json")
-                        } catch (e: Exception) { error = e.message }
-                    }, modifier = Modifier.fillMaxWidth()) { Text(strings("export_backup")) }
-                    OutlinedButton(onClick = {
-                        try {
-                            restoreLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                        } catch (e: Exception) { error = e.message }
-                    }, modifier = Modifier.fillMaxWidth(), enabled = !restoreBusy) {
-                        Text(strings("restore_backup"))
+                    Text(strings("backup_hint"), style = MaterialTheme.typography.bodySmall)
+                    Button(onClick = { launchCreateDocument() }, modifier = Modifier.fillMaxWidth()) {
+                        Text(strings("export_backup"))
                     }
-                    Text(strings("restore_done"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = {
+                            scope.launch {
+                                try {
+                                    val file = withContext(Dispatchers.IO) {
+                                        val f = File(File(context.cacheDir, "exports").apply { mkdirs() }, backupFileName())
+                                        f.outputStream().use { out -> repo.exportBackupTo(out) }
+                                        f
+                                    }
+                                    Exporters.shareFile(context, file, "application/json", strings("share_t"))
+                                } catch (e: Exception) {
+                                    error = e.message?.takeIf { it.isNotBlank() } ?: strings("export_failed")
+                                }
+                            }
+                        }, modifier = Modifier.weight(1f)) { Text(strings("share_backup")) }
+                        OutlinedButton(onClick = { launchOpenDocument() }, modifier = Modifier.weight(1f), enabled = !restoreBusy) {
+                            Text(strings("restore_backup"))
+                        }
+                    }
                 }
             }
         }

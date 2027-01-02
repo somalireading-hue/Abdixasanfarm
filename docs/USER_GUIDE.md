@@ -224,6 +224,16 @@ into the app (large camera photos no longer crash the form, and anything
 you already typed stays put). Photos are included in backup/restore, so
 your receipts come back with your data on a new phone.
 
+**Backup & restore (Settings → Backup & restore):** Export backup file
+opens the system "Save as" screen — choose My Files/cloud/USB and the
+backup (including your photos) is written there; you will only see
+"Backup saved" once the file has really been written. Share backup sends
+the same file through WhatsApp/email/etc. Restore from backup opens the
+file picker; the app first checks the file really is a backup, then asks
+you to confirm (it replaces ALL current data). Updating the app never
+touches your existing data — no storage permission is needed for any of
+this.
+
 **Appearance (Settings → Theme):** choose Light, Dark, or System. Light mode
 is a brighter green/teal/amber palette; Dark mode is a deep-green dark theme.
 The choice is saved on the phone and applied instantly.

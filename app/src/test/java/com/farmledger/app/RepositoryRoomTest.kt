@@ -464,7 +464,4 @@ class RepositoryRoomTest {
         assertTrue(File(photosDir, "evil_backup_test.jpg").exists())
         assertTrue(!File(context.filesDir, "evil_backup_test.jpg").exists())
     }
-
-
-
-
+}

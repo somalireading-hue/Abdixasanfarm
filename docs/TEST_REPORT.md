@@ -220,6 +220,24 @@ this repository by CI on every push.
   maths). Large-photo handling can only be fully exercised on a real
   phone (no device/emulator in CI).
 
+## Phase 11 additions (backup/restore picker rework)
+
+- Export now launches an explicit ACTION_CREATE_DOCUMENT "Save as"
+  intent; a separate **Share backup** button writes the same envelope to
+  cache and shares it. Restore launches ACTION_OPEN_DOCUMENT, validates
+  the picked file (FarmLedger envelope + SQLite header) BEFORE touching
+  any data, then asks for confirmation with the file name; only then are
+  photos restored, the database replaced and the app restarted.
+- The backup card no longer shows success text unconditionally: the
+  "Backup saved" message appears only after the output stream has been
+  fully written, picker cancellations are silent, and real errors (no
+  picker app, unreadable/unwritable file, invalid backup) are shown in
+  the error banner. No storage permissions were added (SAF only), so
+  updating the app keeps the existing database untouched.
+- Covered by `backupEnvelopeIncludesAndRestoresPhotosSafely` plus the
+  phase-10 repository tests; the picker flows themselves need a real
+  phone to exercise (no DocumentsUI in CI).
+
 ## Known limitations (documented, not hidden)
 
 - The APK is a **debug-signed** build (personal use). For Google Play or a
